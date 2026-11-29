@@ -875,10 +875,16 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       await windowManager.setFullScreen(false);
       await _waitForWindowsFullScreenState(false);
       await _restoreWindowsWindowChrome();
-      await _refreshWindowsWindowBounds();
+      // 原生 restore 已按进入全屏前的窗口放置复原（最大化态或原尺寸原位置）。
+      // 此处严禁 setSize：会把 Windows 的还原边界污染成全屏大小，导致之后
+      // 取消最大化回不到最大化前的尺寸；仅在非最大化路径轻推一次刷新视频表面。
       if (_windowMaximizedBeforeFullScreen) {
-        await windowManager.maximize();
+        if (!(await windowManager.isMaximized())) {
+          await windowManager.maximize();
+        }
         await _waitForWindowMaximizedState(true);
+      } else {
+        await _refreshWindowsWindowBounds();
       }
       _windowMaximizedBeforeFullScreen = false;
     }

@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+import 'package:auto_orientation_v2/auto_orientation_v2.dart';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:dio/dio.dart';
@@ -11,6 +14,12 @@ import 'package:window_manager/window_manager.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/modules/iptv/parser/aggregated_channel.dart';
+import 'package:simple_live_app/modules/live_room/player/player_controller.dart'
+    show
+        PlayerFullscreenOrientationPolicy,
+        resolvePlayerFullscreenOrientationPolicy,
+        shouldRequestAndroidPlayerLandscape,
+        shouldUseAndroidPhoneOrientationPolicy;
 import 'package:simple_live_app/services/iptv_service.dart';
 import 'package:simple_live_app/services/mpv_options_service.dart';
 import 'package:simple_live_core/simple_live_core.dart';
@@ -40,6 +49,8 @@ class IptvPlayerController extends GetxController {
 
   /// 进入全屏前窗口是否处于最大化，退出全屏时按此恢复
   bool _windowMaximizedBeforeFullScreen = false;
+
+  final DeviceInfoPlugin deviceInfo = DeviceInfoPlugin();
 
   /// 当前频道内已确认失败的线路 URL，自动换线时跳过
   final Set<String> _failedLineUrls = <String>{};
@@ -300,6 +311,14 @@ class IptvPlayerController extends GetxController {
 
   /// 双击切换全屏
   Future<void> onDoubleTap() async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      if (isFullScreen.value) {
+        await exitMobileFullScreen();
+      } else {
+        await enterMobileFullScreen();
+      }
+      return;
+    }
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       if (isFullScreen.value) {
         await exitFullScreenWindow();
@@ -307,6 +326,120 @@ class IptvPlayerController extends GetxController {
         await enterFullScreenWindow();
       }
     }
+  }
+
+  /// 移动端进入全屏：隐藏系统栏，按「全屏方向」设置决定是否请求横屏。
+  /// 方向策略与普通直播间共用同一套判定（智能/强制横屏/跟随系统）。
+  Future<void> enterMobileFullScreen() async {
+    isFullScreen.value = true;
+    await SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.manual,
+      overlays: [],
+    );
+    if (_isVerticalVideo) {
+      return;
+    }
+    if (Platform.isAndroid && !_shouldRequestAndroidLandscape()) {
+      return;
+    }
+    await _setLandscapeOrientation();
+  }
+
+  /// 移动端退出全屏：恢复系统栏与方向策略
+  Future<void> exitMobileFullScreen() async {
+    isFullScreen.value = false;
+    await SystemChrome.setEnabledSystemUIMode(
+      SystemUiMode.edgeToEdge,
+      overlays: SystemUiOverlay.values,
+    );
+    await _resetPreferredOrientation();
+    await Future.delayed(const Duration(milliseconds: 32));
+  }
+
+  /// 是否竖屏视频；宽高未知时按横屏处理，IPTV 绝大多数为横屏频道
+  bool get _isVerticalVideo {
+    final width = player.state.width;
+    final height = player.state.height;
+    return width != null && height != null && height > width;
+  }
+
+  PlayerFullscreenOrientationPolicy get _orientationPolicy =>
+      resolvePlayerFullscreenOrientationPolicy(
+        AppSettingsController.instance.fullscreenOrientation.value,
+      );
+
+  bool _shouldRequestAndroidLandscape() {
+    return shouldRequestAndroidPlayerLandscape(
+      policy: _orientationPolicy,
+      isVerticalVideo: _isVerticalVideo,
+      isExternalWindow: false,
+      isCompactDisplay: _shouldUseAndroidPhoneOrientationPolicy(),
+    );
+  }
+
+  bool _shouldUseAndroidPhoneOrientationPolicy() {
+    final context = Get.context;
+    final display = context == null ? null : View.maybeOf(context)?.display;
+    final fallbackViews = WidgetsBinding.instance.platformDispatcher.views;
+    final resolvedDisplay =
+        display ?? (fallbackViews.isEmpty ? null : fallbackViews.first.display);
+    if (resolvedDisplay == null) {
+      return false;
+    }
+    return shouldUseAndroidPhoneOrientationPolicy(
+      displayWidth: resolvedDisplay.size.width,
+      displayHeight: resolvedDisplay.size.height,
+      devicePixelRatio: resolvedDisplay.devicePixelRatio,
+    );
+  }
+
+  bool _shouldForcePortraitOnExit() {
+    return _orientationPolicy != PlayerFullscreenOrientationPolicy.system &&
+        _shouldUseAndroidPhoneOrientationPolicy();
+  }
+
+  /// 设置横屏
+  Future<void> _setLandscapeOrientation() async {
+    if (Platform.isIOS && await _beforeIOS16()) {
+      AutoOrientation.landscapeAutoMode();
+      return;
+    }
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
+
+  /// 退出全屏后复原方向策略：小屏手机回竖屏，其余交还系统
+  Future<void> _resetPreferredOrientation() async {
+    if (Platform.isIOS) {
+      if (await _beforeIOS16()) {
+        AutoOrientation.portraitAutoMode();
+        return;
+      }
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+      return;
+    }
+    if (Platform.isAndroid && _shouldForcePortraitOnExit()) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+      return;
+    }
+    await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+  }
+
+  /// 是否是IOS16以下
+  Future<bool> _beforeIOS16() async {
+    if (!Platform.isIOS) {
+      return false;
+    }
+    var info = await deviceInfo.iosInfo;
+    var version = info.systemVersion;
+    var versionInt = int.tryParse(version.split('.').first) ?? 0;
+    return versionInt < 16;
   }
 
   /// 进入全屏。与普通直播间 player_controller 相同的 Windows 序列：
@@ -427,8 +560,12 @@ class IptvPlayerController extends GetxController {
     _probeDio = null;
     player.dispose();
     if (isFullScreen.value) {
-      // 页面在全屏状态被关闭时也要恢复窗口 chrome 与最大化，异步收尾
-      unawaited(exitFullScreenWindow());
+      // 页面在全屏状态被关闭时也要复原窗口/系统栏状态，异步收尾
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        unawaited(exitFullScreenWindow());
+      } else {
+        unawaited(exitMobileFullScreen());
+      }
     }
   }
 }

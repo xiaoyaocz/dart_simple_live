@@ -162,9 +162,16 @@ class IptvPlayerPage extends GetView<IptvPlayerController> {
                   ),
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.fullscreen, color: Colors.white),
-                onPressed: controller.onDoubleTap,
+              Obx(
+                () => IconButton(
+                  icon: Icon(
+                    controller.isFullScreen.value
+                        ? Icons.fullscreen_exit
+                        : Icons.fullscreen,
+                    color: Colors.white,
+                  ),
+                  onPressed: controller.onDoubleTap,
+                ),
               ),
             ],
           ),

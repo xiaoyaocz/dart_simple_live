@@ -51,9 +51,11 @@ class FlutterWindow : public Win32Window {
       shortcut_channel_;
   LONG_PTR windowed_style_ = 0;
   LONG_PTR windowed_ex_style_ = 0;
-  // 进入全屏前的窗口放置（含 showCmd 与还原边界 rcNormalPosition）。最大化状态下
-  // GetWindowPlacement 仍给出最大化前的真实还原尺寸，用于退出全屏后完整复原，
-  // 避免全屏往返把还原边界污染成屏幕大小、取消最大化后回不到原尺寸。
+  // Window placement (showCmd + rcNormalPosition) captured before fullscreen.
+  // While maximized, GetWindowPlacement still reports the true pre-maximize
+  // restore bounds, so restoring it after fullscreen brings back the exact
+  // previous state; without this, the fullscreen round trip pollutes the
+  // restore bounds to the monitor size and un-maximizing keeps a huge window.
   WINDOWPLACEMENT saved_placement_ = {};
   bool fullscreen_chrome_applied_ = false;
   bool shortcut_capture_enabled_ = false;

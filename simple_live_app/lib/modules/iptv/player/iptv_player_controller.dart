@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:dio/dio.dart';
 import 'package:get/get.dart';
@@ -13,6 +14,11 @@ import 'package:simple_live_app/modules/iptv/parser/aggregated_channel.dart';
 import 'package:simple_live_app/services/iptv_service.dart';
 import 'package:simple_live_app/services/mpv_options_service.dart';
 import 'package:simple_live_core/simple_live_core.dart';
+
+/// Windows 全屏窗口 chrome 处理通道，原生实现与普通直播间 player_controller 共用：
+/// 最大化窗口直接 setFullScreen 会残留最大化样式与边框，导致全屏出现空边，
+/// 必须由原生剥掉 WS_CAPTION/WS_THICKFRAME/WS_MAXIMIZE 并触发 FRAMECHANGED。
+const _windowsChromeChannel = MethodChannel('simple_live/windows_chrome');
 
 class IptvPlayerController extends GetxController {
   late final List<AggregatedChannel> channels;
@@ -31,6 +37,9 @@ class IptvPlayerController extends GetxController {
 
   Timer? _hideTimer;
   Timer? _bufferingTimer;
+
+  /// 进入全屏前窗口是否处于最大化，退出全屏时按此恢复
+  bool _windowMaximizedBeforeFullScreen = false;
 
   /// 当前频道内已确认失败的线路 URL，自动换线时跳过
   final Set<String> _failedLineUrls = <String>{};
@@ -293,12 +302,115 @@ class IptvPlayerController extends GetxController {
   Future<void> onDoubleTap() async {
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       if (isFullScreen.value) {
-        await windowManager.setFullScreen(false);
-        isFullScreen.value = false;
+        await exitFullScreenWindow();
       } else {
-        await windowManager.setFullScreen(true);
-        isFullScreen.value = true;
+        await enterFullScreenWindow();
       }
+    }
+  }
+
+  /// 进入全屏。与普通直播间 player_controller 相同的 Windows 序列：
+  /// 最大化窗口裸调 setFullScreen 会残留边框样式出现空边，需要原生 chrome
+  /// 剥样式 + 全屏状态等待 + 进入后的延迟兜底重刷；退出时恢复最大化。
+  Future<void> enterFullScreenWindow() async {
+    isFullScreen.value = true;
+    _windowMaximizedBeforeFullScreen = await windowManager.isMaximized();
+    await _applyWindowsFullScreenChrome();
+    await windowManager.setFullScreen(true);
+    await _waitForWindowsFullScreenState(true);
+    await _applyWindowsFullScreenChrome();
+    unawaited(
+      Future.delayed(const Duration(milliseconds: 900), () async {
+        if (!isFullScreen.value) {
+          return;
+        }
+        await _applyWindowsFullScreenChrome();
+      }),
+    );
+  }
+
+  /// 退出全屏：原生 restore 按进入全屏前的窗口放置复原（最大化态或原尺寸原位置）。
+  /// 此处严禁 setSize：会把 Windows 的还原边界污染成全屏大小，导致之后取消
+  /// 最大化回不到最大化前的尺寸；仅在非最大化路径轻推一次刷新视频表面。
+  Future<void> exitFullScreenWindow() async {
+    isFullScreen.value = false;
+    await windowManager.setFullScreen(false);
+    await _waitForWindowsFullScreenState(false);
+    await _restoreWindowsWindowChrome();
+    if (_windowMaximizedBeforeFullScreen) {
+      if (!(await windowManager.isMaximized())) {
+        await windowManager.maximize();
+      }
+      await _waitForWindowMaximizedState(true);
+    } else {
+      await _refreshWindowsWindowBounds();
+    }
+    _windowMaximizedBeforeFullScreen = false;
+  }
+
+  Future<void> _waitForWindowsFullScreenState(bool value) async {
+    if (!Platform.isWindows) {
+      await Future.delayed(const Duration(milliseconds: 16));
+      return;
+    }
+    final deadline = DateTime.now().add(const Duration(milliseconds: 800));
+    while (DateTime.now().isBefore(deadline)) {
+      if (await windowManager.isFullScreen() == value) {
+        return;
+      }
+      await Future.delayed(const Duration(milliseconds: 16));
+    }
+  }
+
+  Future<void> _waitForWindowMaximizedState(bool value) async {
+    if (!Platform.isWindows) {
+      return;
+    }
+    final deadline = DateTime.now().add(const Duration(milliseconds: 600));
+    while (DateTime.now().isBefore(deadline)) {
+      if (await windowManager.isMaximized() == value) {
+        return;
+      }
+      await Future.delayed(const Duration(milliseconds: 16));
+    }
+  }
+
+  /// 尺寸 +1 再复原，强制窗口与视频表面按新尺寸重排，消除残留空边
+  Future<void> _refreshWindowsWindowBounds() async {
+    if (!Platform.isWindows) {
+      return;
+    }
+    try {
+      final size = await windowManager.getSize();
+      if (size.width <= 1 || size.height <= 1) {
+        return;
+      }
+      await windowManager.setSize(Size(size.width + 1, size.height + 1));
+      await windowManager.setSize(size);
+    } catch (e) {
+      Log.logPrint(e);
+    }
+  }
+
+  Future<void> _applyWindowsFullScreenChrome() async {
+    if (!Platform.isWindows) {
+      return;
+    }
+    try {
+      await _windowsChromeChannel.invokeMethod<void>('apply');
+    } catch (e) {
+      Log.logPrint(e);
+    }
+  }
+
+  Future<void> _restoreWindowsWindowChrome() async {
+    if (!Platform.isWindows) {
+      return;
+    }
+    try {
+      await _windowsChromeChannel.invokeMethod<void>('restore');
+    } catch (e) {
+      Log.logPrint(e);
     }
   }
 
@@ -314,6 +426,9 @@ class IptvPlayerController extends GetxController {
     _probeDio?.close();
     _probeDio = null;
     player.dispose();
-    if (isFullScreen.value) windowManager.setFullScreen(false);
+    if (isFullScreen.value) {
+      // 页面在全屏状态被关闭时也要恢复窗口 chrome 与最大化，异步收尾
+      unawaited(exitFullScreenWindow());
+    }
   }
 }

@@ -521,6 +521,42 @@ scale=spline36
 - **日志列表**：列出 App 目录下的日志文件，可保存或分享（Linux 无系统分享入口）。
 - **清空日志**：必须先关闭日志记录，否则会提示。
 
+### 9.6 数据文件保存在哪里（全平台）
+
+关注、观看记录、设置、弹幕屏蔽词、IPTV 源与收藏全部保存在系统的应用数据目录里，按功能分成独立的 Hive 文件。桌面端的数据目录与安装目录相互独立，卸载重装不丢数据；移动端的数据在应用私有目录里，随卸载一起消失。
+
+| 平台 | 数据目录 | 卸载重装 |
+|---|---|---|
+| Windows 主 App | `C:\Users\<用户名>\AppData\Roaming\com.xycz\simple_live_app\` | 保留 |
+| Windows TV App | `C:\Users\<用户名>\AppData\Roaming\com.example\simple_live_tv_app\` | 保留 |
+| macOS | `~/Library/Application Support/com.xycz.simpleLiveApp/` | 保留 |
+| Linux | `~/.local/share/com.xycz.simple_live_app/` | 保留 |
+| Android | 应用私有目录（`/data/data/com.xycz.simple_live/`） | 清空 |
+| iOS | 应用沙盒 Documents 目录 | 清空 |
+
+主 App 各文件对应的内容：
+
+| 文件 | 内容 |
+|---|---|
+| `followuser.hive` | 关注列表 |
+| `followusertag.hive` | 关注标签 |
+| `history.hive` | 观看记录 |
+| `localstorage.hive` | 全部设置项 |
+| `danmushield.hive` / `danmushieldpreset.hive` | 弹幕屏蔽词 / 屏蔽预设 |
+| `iptvplaylist.hive` | IPTV 订阅源，自定义 M3U 源也在里面 |
+| `iptvfavorite.hive` / `iptvtag.hive` | IPTV 收藏 / 收藏标签 |
+| `gpu_preference.txt` | Windows GPU 偏好 |
+| `log\`、`mpv\`、`instances\` | 日志、mpv 缓存、多开实例快照（两天自动清理） |
+
+TV App 的文件名在同类文件前加 `tv` 前缀：`tvfollowuser.hive`（关注）、`tvlocalstorage.hive`（设置）、`tvhostiry.hive`（观看记录，沿用旧拼写）等。
+
+
+几点补充：
+
+- 旧版本桌面端把数据存在文档目录，升级后首次启动会自动搬到上表位置，不需要手动处理。
+- 同平台迁移：把整个数据目录拷到新环境同一路径即可，Hive 文件平台无关。
+- ==Android 和 iOS 卸载即清空数据==，重装前先用 9.1 的配置包导出，或提前配好 WebDAV 同步。
+
 ---
 
 ## 十、TV 端设置专题

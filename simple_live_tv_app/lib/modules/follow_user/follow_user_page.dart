@@ -31,6 +31,9 @@ class _FollowUserPageState extends State<FollowUserPage> {
   final Map<String, AppFocusNode> _focusNodes = <String, AppFocusNode>{};
   final AppFocusNode _pageFocusNode = AppFocusNode();
 
+  /// 长按方向键翻页的触发闩：一次长按只翻一页，松开方向键后复位
+  bool _pageTurnRepeatLatch = false;
+
   /// 上一次触发封面补齐的发布修订号：避免每次重建都发起网络请求
   int _lastPreviewRevision = -1;
 
@@ -116,24 +119,124 @@ class _FollowUserPageState extends State<FollowUserPage> {
     _focusNodeFor(item.id).requestFocus();
   }
 
+  /// 关注页快捷键（Discussion #180）：
+  /// - 键鼠：PageUp/PageDown、Alt+左右方向键翻页（保留原有路径）；
+  /// - 遥控器：菜单键刷新当前页（新式遥控器长按 OK 会发菜单键，同样适用）；
+  /// - 遥控器长按方向键翻页：焦点在网格首/末卡片时，长按左/右方向键各产生一串
+  ///   KeyRepeatEvent，事件在网格边缘无处移动焦点才会冒泡到这里，天然等价"长按"；
+  ///   网格中间按住方向键仍只移动焦点，不会误触发翻页。
   KeyEventResult _handleShortcutKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent ||
-        !FollowUserService.instance.paginationEnabled.value) {
+    final service = FollowUserService.instance;
+    final key = event.logicalKey;
+
+    if (event is KeyUpEvent) {
+      if (key == LogicalKeyboardKey.arrowLeft ||
+          key == LogicalKeyboardKey.arrowRight) {
+        _pageTurnRepeatLatch = false;
+      }
       return KeyEventResult.ignored;
     }
-    final key = event.logicalKey;
-    final altPressed = HardwareKeyboard.instance.isAltPressed;
-    if (key == LogicalKeyboardKey.pageDown ||
-        (altPressed && key == LogicalKeyboardKey.arrowRight)) {
-      FollowUserService.instance.goToNextPage();
+
+    // 菜单键刷新当前页：不依赖分页开关，与底部"刷新当前页"按钮同源。
+    // Android 的 KEYCODE_MENU 与桌面右键菜单键都映射到 contextMenu
+    if (event is KeyDownEvent && key == LogicalKeyboardKey.contextMenu) {
+      service.refreshCurrentPageStatus();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.pageUp ||
-        (altPressed && key == LogicalKeyboardKey.arrowLeft)) {
-      FollowUserService.instance.goToPreviousPage();
-      return KeyEventResult.handled;
+
+    if (event is KeyDownEvent && service.paginationEnabled.value) {
+      final altPressed = HardwareKeyboard.instance.isAltPressed;
+      if (key == LogicalKeyboardKey.pageDown ||
+          (altPressed && key == LogicalKeyboardKey.arrowRight)) {
+        _turnPage(next: true);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.pageUp ||
+          (altPressed && key == LogicalKeyboardKey.arrowLeft)) {
+        _turnPage(next: false);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    // 长按方向键翻页：仅在网格边缘卡片处生效；一次长按只翻一页
+    if (event is KeyRepeatEvent &&
+        service.paginationEnabled.value &&
+        !_pageTurnRepeatLatch) {
+      final focusedIndex = _focusedCardIndex();
+      if (focusedIndex != null) {
+        if (key == LogicalKeyboardKey.arrowRight &&
+            focusedIndex >= service.list.length - 1) {
+          _pageTurnRepeatLatch = true;
+          _turnPage(next: true);
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowLeft && focusedIndex <= 0) {
+          _pageTurnRepeatLatch = true;
+          _turnPage(next: false);
+          return KeyEventResult.handled;
+        }
+      }
+      // 焦点在页面空白处时长按 OK/确认键也可刷新当前页
+      if ((key == LogicalKeyboardKey.select ||
+              key == LogicalKeyboardKey.enter) &&
+          FocusManager.instance.primaryFocus == _pageFocusNode) {
+        service.refreshCurrentPageStatus();
+        return KeyEventResult.handled;
+      }
     }
     return KeyEventResult.ignored;
+  }
+
+  /// 当前获得焦点的网格卡片在当前分页中的下标；焦点不在卡片上时返回 null
+  int? _focusedCardIndex() {
+    String? focusedId;
+    for (final entry in _focusNodes.entries) {
+      if (entry.value.hasFocus) {
+        focusedId = entry.key;
+        break;
+      }
+    }
+    if (focusedId == null) {
+      return null;
+    }
+    return FollowUserService.instance.list
+        .indexWhere((item) => item.id == focusedId);
+  }
+
+  /// 翻页并把焦点带回新页：保持用户所在列、落在第一行，网格滚回顶部。
+  /// 原有键鼠翻页不带焦点恢复，翻页后焦点会掉到页面空白处，遥控器无法继续浏览。
+  /// 已在边界页时保持原状，不移动焦点。
+  void _turnPage({required bool next}) {
+    final service = FollowUserService.instance;
+    final pageBefore = service.currentDisplayPage.value;
+    final layout = _layoutSpec();
+    final focusedIndex = _focusedCardIndex() ?? -1;
+    final restoreColumn = focusedIndex >= 0
+        ? focusedIndex % layout.crossAxisCount
+        : 0;
+    if (next) {
+      service.goToNextPage();
+    } else {
+      service.goToPreviousPage();
+    }
+    if (service.currentDisplayPage.value == pageBefore) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final list = service.list;
+      if (list.isEmpty) {
+        return;
+      }
+      if (_scrollController.hasClients && _scrollController.offset != 0) {
+        _scrollController.jumpTo(0);
+      }
+      final targetIndex = restoreColumn.clamp(0, list.length - 1).toInt();
+      _focusNodeFor(list[targetIndex].id).requestFocus();
+    });
   }
 
   @override

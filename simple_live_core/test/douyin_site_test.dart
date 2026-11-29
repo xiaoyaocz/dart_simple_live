@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:test/test.dart';
 
@@ -163,5 +165,162 @@ void main() {
         expect(info['categoryName'], isNull);
       },
     );
+  });
+
+  group('DouyinSite.resolveRoomEnterCookie', () {
+    test('falls back to anonymous ttwid when custom cookie is empty', () {
+      expect(
+        DouyinSite.resolveRoomEnterCookie('', 'ttwid=anon'),
+        'ttwid=anon',
+      );
+      expect(
+        DouyinSite.resolveRoomEnterCookie('   ', 'ttwid=anon'),
+        'ttwid=anon',
+      );
+    });
+
+    test('keeps the full cookie when it carries ttwid', () {
+      expect(
+        DouyinSite.resolveRoomEnterCookie(
+          'sessionid=s1; ttwid=t1; odin_tt=o1',
+          'ttwid=anon',
+        ),
+        'sessionid=s1; ttwid=t1; odin_tt=o1',
+      );
+    });
+
+    test('strips a copied "Cookie:" header prefix', () {
+      expect(
+        DouyinSite.resolveRoomEnterCookie(
+          'Cookie: sessionid=s1; ttwid=t1',
+          'ttwid=anon',
+        ),
+        'sessionid=s1; ttwid=t1',
+      );
+    });
+
+    test('appends anonymous ttwid when custom cookie lacks it', () {
+      expect(
+        DouyinSite.resolveRoomEnterCookie('sessionid=s1', 'ttwid=anon'),
+        'sessionid=s1; ttwid=anon',
+      );
+    });
+
+    test('wraps a bare ttwid value', () {
+      expect(
+        DouyinSite.resolveRoomEnterCookie('bare-value', 'ttwid=anon'),
+        'ttwid=bare-value',
+      );
+    });
+  });
+
+  group('DouyinSite.getPlayQualites 虚标画质过滤', () {
+    LiveRoomDetail buildDetail(Map<String, dynamic> streamUrl) {
+      return LiveRoomDetail(
+        roomId: '416144012050',
+        title: 'test',
+        cover: '',
+        userName: 'anchor',
+        userAvatar: '',
+        online: 0,
+        status: true,
+        url: '',
+        data: streamUrl,
+      );
+    }
+
+    /// 构造 stream_url：qualities 列表 + 各 sdk_key 直链
+    /// [tierUrls] sdk_key → (名称, level, flv直链)
+    Map<String, dynamic> buildStreamUrl(
+      List<Map<String, dynamic>> qualities,
+      Map<String, String> flvUrls,
+    ) {
+      final streamData = {
+        "common": {"aa": 1},
+        "data": flvUrls.map(
+          (sdkKey, flv) => MapEntry(
+            sdkKey,
+            {
+              "main": {
+                "flv": flv,
+                "hls": flv.replaceFirst('.flv', '/index.m3u8'),
+              },
+            },
+          ),
+        ),
+      };
+      return {
+        "live_core_sdk_data": {
+          "pull_data": {
+            "options": {"qualities": qualities},
+            "stream_data": json.encode(streamData),
+          },
+        },
+      };
+    }
+
+    String flvUrl(String tier) {
+      return 'https://pull-x2.example.com/thirdgame/stream-1_$tier.flv'
+          '?expire=1&sign=abc&unique_id=stream-1_778_flv_$tier';
+    }
+
+    test('drops the fake top tier when it points to a lower tier stream',
+        () async {
+      // 还原 2026-11 游客态响应：origin（蓝光/原画）直链实际是 hd 流
+      final detail = buildDetail(
+        buildStreamUrl([
+          {"name": "标清", "level": 1, "sdk_key": "ld"},
+          {"name": "超清", "level": 3, "sdk_key": "hd"},
+          {"name": "蓝光", "level": 4, "sdk_key": "origin"},
+        ], {
+          "ld": flvUrl("ld"),
+          "hd": flvUrl("hd"),
+          "origin": flvUrl("hd"),
+        }),
+      );
+
+      final list = await DouyinSite().getPlayQualites(detail: detail);
+      expect(list.map((q) => q.quality), ['超清', '标清']);
+    });
+
+    test('keeps the top tier when it is a genuinely distinct stream',
+        () async {
+      // 登录态：origin 直链是独立的 or4 流
+      final detail = buildDetail(
+        buildStreamUrl([
+          {"name": "标清", "level": 1, "sdk_key": "ld"},
+          {"name": "超清", "level": 3, "sdk_key": "hd"},
+          {"name": "蓝光", "level": 4, "sdk_key": "origin"},
+        ], {
+          "ld": flvUrl("ld"),
+          "hd": flvUrl("hd"),
+          "origin": flvUrl("or4"),
+        }),
+      );
+
+      final list = await DouyinSite().getPlayQualites(detail: detail);
+      expect(list.map((q) => q.quality), ['蓝光', '超清', '标清']);
+      expect(list.first.data.first, contains('or4'));
+    });
+
+    test('name-agnostic: drops fake 原画 even when 蓝光 is real', () async {
+      // 部分房间游客态拿到 原画(level5,假) + 蓝光(level4,真) 双档
+      final detail = buildDetail(
+        buildStreamUrl([
+          {"name": "标清", "level": 1, "sdk_key": "ld"},
+          {"name": "超清", "level": 3, "sdk_key": "hd"},
+          {"name": "蓝光", "level": 4, "sdk_key": "uhd"},
+          {"name": "原画", "level": 5, "sdk_key": "origin"},
+        ], {
+          "ld": flvUrl("ld"),
+          "hd": flvUrl("hd"),
+          "uhd": flvUrl("uhd"),
+          "origin": flvUrl("hd"),
+        }),
+      );
+
+      final list = await DouyinSite().getPlayQualites(detail: detail);
+      expect(list.map((q) => q.quality), ['蓝光', '超清', '标清']);
+    });
   });
 }

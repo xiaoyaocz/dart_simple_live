@@ -27,8 +27,9 @@ class DouyinSite implements LiveSite {
   static final Map<String, String> _webCookieCache = <String, String>{};
   static final Map<String, DateTime> _webCookieCacheAt = <String, DateTime>{};
 
-  /// 默认 Cookie - 只需要 ttwid 字段即可获取所有画质（包括蓝光）
-  /// 经过测试验证，LOGIN_STATUS=1 等其他字段都是可选的
+  /// 默认 Cookie - 仅含匿名 ttwid（游客态）。
+  /// 2026-11 抖音改动后游客态只能拿到低档画质（最高档为虚标），真原画需登录态；
+  /// 用户配置了完整 Cookie 时 enter 接口会优先使用完整 Cookie。
   static const String kDefaultCookie =
       "ttwid=1%7CB1qls3GdnZhUov9o2NxOMxxYS2ff6OSvEWbv0ytbES4%7C1680522049%7C280d802d6d478e3e78d0c807f7c487e7ffec0ae4e5fdd6a0fe74c3c6af149511";
 
@@ -74,6 +75,34 @@ class DouyinSite implements LiveSite {
   String _playbackCookie() {
     final customTtwid = _customPlaybackCookie();
     return customTtwid.isNotEmpty ? customTtwid : _defaultPlaybackCookie();
+  }
+
+  /// enter 接口的 Cookie：优先使用完整自定义 Cookie（登录态）。
+  /// 2026-11 抖音改动后，游客态下发的最高档画质（原画/蓝光）实际是低档流的改名
+  /// （如 origin 指向 hd 720p 流），只有登录态才下发真原画，因此该接口需要登录态。
+  /// 浏览器访问 live.douyin.com 时本就携带这些 Cookie，域内使用无额外泄露。
+  String _roomEnterCookie() {
+    return resolveRoomEnterCookie(cookie, _defaultPlaybackCookie());
+  }
+
+  /// 计算 enter 接口应使用的 Cookie（静态便于测试）：
+  /// - 自定义 Cookie 为空 → 匿名默认 ttwid；
+  /// - 自定义 Cookie 不含 ttwid → 追加匿名 ttwid，保证设备标识完整；
+  /// - 其余情况原样使用归一化后的自定义 Cookie。
+  static String resolveRoomEnterCookie(
+    String customCookie,
+    String defaultTtwid,
+  ) {
+    final saved = customCookie.trim();
+    if (saved.isEmpty) {
+      return defaultTtwid;
+    }
+    final normalized = DouyinCookieHelper.normalizeInput(saved);
+    if (DouyinCookieHelper.extractTtwid(normalized) == null &&
+        defaultTtwid.isNotEmpty) {
+      return "$normalized; $defaultTtwid";
+    }
+    return normalized;
   }
 
   String _searchCookie() {
@@ -1200,6 +1229,7 @@ class DouyinSite implements LiveSite {
     final stopwatch = Stopwatch()..start();
     final result = await _requestWithCustomCookieFallback(
       label: "抖音房间接口",
+      primaryCookie: _roomEnterCookie(),
       request: (cookieValue) =>
           _requestRoomDataByApi(webRid, cookieValue: cookieValue),
       hasData: _hasWebRoomData,
@@ -1275,6 +1305,7 @@ class DouyinSite implements LiveSite {
   Future<Map> _getRoomDataByRoomId(String roomId) async {
     final result = await _requestWithCustomCookieFallback(
       label: "抖音 reflow 接口",
+      primaryCookie: _playbackCookie(),
       request: (cookieValue) =>
           _requestRoomDataByRoomId(roomId, cookieValue: cookieValue),
       hasData: _hasReflowRoomData,
@@ -1284,21 +1315,22 @@ class DouyinSite implements LiveSite {
 
   Future<dynamic> _requestWithCustomCookieFallback({
     required String label,
+    required String primaryCookie,
     required Future<dynamic> Function(String cookieValue) request,
     required bool Function(dynamic result) hasData,
   }) async {
-    final customPlaybackCookie = _customPlaybackCookie();
+    final isAnonymous = primaryCookie == _defaultPlaybackCookie();
     dynamic result;
     try {
-      result = await request(_playbackCookie());
+      result = await request(primaryCookie);
     } catch (error) {
-      if (customPlaybackCookie.isEmpty) {
+      if (isAnonymous) {
         rethrow;
       }
       _logDebug("$label 使用自定义 Cookie 请求失败，使用匿名 ttwid 重试：$error");
       return request(_defaultPlaybackCookie());
     }
-    if (customPlaybackCookie.isEmpty || hasData(result)) {
+    if (isAnonymous || hasData(result)) {
       return result;
     }
     _logDebug("$label 返回空数据，使用匿名 ttwid 重试一次");
@@ -1436,10 +1468,71 @@ class DouyinSite implements LiveSite {
     // var qualityData = json.decode(
     //     detail.data["live_core_sdk_data"]["pull_data"]["stream_data"])["data"];
 
+    qualities = _filterDuplicatedQualities(qualities);
     qualities.sort((a, b) => b.sort.compareTo(a.sort));
     _logDebug("获取到的画质列表: ${qualities.map((q) => q.quality).toList()}");
     _logElapsed("getPlayQualites(${detail.roomId})", stopwatch);
     return qualities;
+  }
+
+  /// 过滤"虚标画质"档位：2026-11 抖音改动后，游客态的最高档（原画/蓝光）可能只是
+  /// 低档流的改名（如 origin 实际指向 hd 720p 流，unique_id 档位尾缀相同）。
+  /// 按 sort 从低到高登记各档实际指向的流档位，高档若与已登记低档相同则丢弃，
+  /// 避免把同一股流重复展示成两个画质。真原画（登录态 or4 等独立流）不受影响。
+  List<LivePlayQuality> _filterDuplicatedQualities(
+    List<LivePlayQuality> qualities,
+  ) {
+    final sorted = [...qualities]..sort((a, b) => a.sort.compareTo(b.sort));
+    final kept = <LivePlayQuality>[];
+    final seenTiers = <String>{};
+    for (final quality in sorted) {
+      final tierKey = _qualityStreamTierKey(quality);
+      if (tierKey != null && seenTiers.contains(tierKey)) {
+        _logDebug(
+          "丢弃虚标画质「${quality.quality}」：实际流与更低档相同（$tierKey）",
+        );
+        continue;
+      }
+      if (tierKey != null) {
+        seenTiers.add(tierKey);
+      }
+      kept.add(quality);
+    }
+    return kept;
+  }
+
+  /// 识别一个画质档实际指向的流档位：flv 优先，其次 hls，全部缺失返回 null
+  String? _qualityStreamTierKey(LivePlayQuality quality) {
+    for (final url in quality.data) {
+      final key = _streamTierKeyFromUrl(url);
+      if (key != null && key.isNotEmpty) {
+        return key;
+      }
+    }
+    return null;
+  }
+
+  /// 识别一条流直链对应的"流档位"标识：
+  /// 优先取 unique_id 查询参数的最后一段（如 ..._flv_hd → hd、..._flv_or4 → or4）；
+  /// 无 unique_id 时退回 URL 路径（同样包含档位段，如 /thirdgame/stream-xxx_hd.flv），
+  /// 仅在完整路径一致时视为同一档，避免误判。
+  String? _streamTierKeyFromUrl(String url) {
+    if (url.isEmpty) {
+      return null;
+    }
+    try {
+      final uri = Uri.parse(url);
+      final uniqueId = uri.queryParameters["unique_id"] ?? "";
+      if (uniqueId.contains("_")) {
+        final tier = uniqueId.substring(uniqueId.lastIndexOf("_") + 1);
+        if (tier.isNotEmpty) {
+          return tier;
+        }
+      }
+      return uri.path;
+    } catch (_) {
+      return url;
+    }
   }
 
   @override

@@ -146,7 +146,7 @@ void FlutterWindow::RestoreWindowChrome() {
   // maximized with untouched restore bounds; a normal window returns to its
   // exact previous size and position.
   saved_placement_.length = sizeof(WINDOWPLACEMENT);
-  SetWindowPlacement(&saved_placement_);
+  SetWindowPlacement(hwnd, &saved_placement_);
   fullscreen_chrome_applied_ = false;
 }
 

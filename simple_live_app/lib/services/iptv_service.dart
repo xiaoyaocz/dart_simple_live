@@ -104,7 +104,7 @@ class IptvService extends GetxService {
   /// 跨源聚合结果缓存
   AggregatedParseResult? aggregatedCache;
   /// 聚合缓存生成时间，控制自动过期，同步源更新
-  DateTime? _aggregatedCacheTime;
+  final aggregatedCacheTime = Rx<DateTime?>(null);
   /// 缓存按自然日失效：公开源均为日更，当天有效、次日进入频道页自动重拉
   static bool isSameLocalDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
@@ -397,7 +397,7 @@ class IptvService extends GetxService {
 
   /// 源配置变更后使聚合缓存失效，下次进入频道页按新源集合重拉
   void _invalidateAggregatedCache() {
-    _aggregatedCacheTime = null;
+    aggregatedCacheTime.value = null;
   }
 
   /// 校验自定义源地址：拉取并解析，返回频道数；不可达或解析为空抛错
@@ -828,7 +828,7 @@ class IptvService extends GetxService {
 
     final result = _buildAggregated(allSourceResults);
     aggregatedCache = result;
-    _aggregatedCacheTime = DateTime.now();
+    aggregatedCacheTime.value = DateTime.now();
     await _persistAggregated(result);
     isLoading.value = false;
     return result;
@@ -947,13 +947,13 @@ class IptvService extends GetxService {
 
   /// 今日是否还可手动刷新：当日已成功刷新过则置灰按钮，次日自动恢复
   bool get canManualRefreshToday {
-    final t = _aggregatedCacheTime;
+    final t = aggregatedCacheTime.value;
     return t == null || !isSameLocalDay(t, DateTime.now());
   }
 
   /// 今日已刷新的时间文案，供刷新按钮提示，未刷新过返回空串
   String get lastRefreshLabel {
-    final t = _aggregatedCacheTime;
+    final t = aggregatedCacheTime.value;
     if (t == null) return "";
     final hh = t.hour.toString().padLeft(2, "0");
     final mm = t.minute.toString().padLeft(2, "0");
@@ -967,8 +967,8 @@ class IptvService extends GetxService {
     void Function(String sourceName, M3uParseResult? result)? onSourceResult,
   }) async {
     final cacheValid = aggregatedCache != null &&
-        _aggregatedCacheTime != null &&
-        isSameLocalDay(_aggregatedCacheTime!, DateTime.now());
+        aggregatedCacheTime.value != null &&
+        isSameLocalDay(aggregatedCacheTime.value!, DateTime.now());
     if (!forceRefresh && cacheValid) return aggregatedCache!;
     try {
       return await refreshAggregated(
@@ -1110,7 +1110,7 @@ class IptvService extends GetxService {
       final decoded = decodeAggregatedCache(raw);
       if (decoded == null) return;
       aggregatedCache = decoded.result;
-      _aggregatedCacheTime = decoded.time;
+      aggregatedCacheTime.value = decoded.time;
       Log.i("已从磁盘恢复 IPTV 聚合缓存：${decoded.result.channels.length} 个频道");
     } catch (e) {
       Log.w("恢复 IPTV 聚合缓存失败: $e");

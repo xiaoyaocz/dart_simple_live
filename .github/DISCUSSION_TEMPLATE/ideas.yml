@@ -2,23 +2,73 @@ body:
   - type: markdown
     attributes:
       value: |
-        ## 暂停接受功能需求
+        ## 功能建议 / 体验优化
 
-        **当前暂不接受任何功能需求 / 体验优化 / 平台适配，覆盖 Android、Android TV、iOS、macOS、Windows、Linux 等全部平台。**
+        欢迎提交新功能、体验优化、平台适配、文案 / 图标 / UI 调整等非 BUG 类需求。
 
-        目前仓库仅接受以下两类内容：
-        - **BUG 反馈**：稳定、可复现的程序错误请通过 [Issues 提交 BUG](https://github.com/June6699/dart_simple_live/issues/new?template=bug.yml)，按模板写清复现步骤、设备型号与版本号。
-        - **Pull Request**：欢迎直接提交 PR，修复问题或实现功能都可以，PR 会被优先 review。
-
-        请注意：
-        - 此期间发布的功能需求帖（含体验优化、平台适配、文案 / 图标 / UI 调整等）不会排期，可能被直接关闭。
-        - 安装、配置、使用上的疑问，请先查阅文档与已有 Discussion，再到 Q&A 分类提问。
-        - 恢复接受功能需求的时间会另行公告，感谢理解与支持。
+        提交前请先了解社区规则：
+        - **先搜索，勿重复**：请先搜索已有 Discussion，相同需求请直接在原帖点 Upvote / 👍 并补充场景，不要重复开帖。
+        - **用 Upvote 投票**：是否排期主要看主楼 Upvote / 👍 数量；评论只用于补充理由、场景和证据，反复评论或催促不会提高优先级。
+        - **非 BUG 不进 Issues**：可复现的程序错误才走 [Issues BUG 模板](https://github.com/June6699/dart_simple_live/issues/new?template=bug.yml)，发错地方可能被直接关闭。
+        - **说清场景而非派单**：请描述真实使用场景和期望效果，而不是只写“加一个某某功能”。
+        - IPTV 直播源的失效 / 卡顿 / 不稳定问题不在此受理，仅接受 PR（也可自建 / 自定义源）；IPTV 相关的功能增强建议仍可在此提出。
 
   - type: checkboxes
-    id: acknowledge
+    id: before-posting
     attributes:
-      label: 已知悉
+      label: 提交前确认
       options:
-        - label: 我已知悉当前暂不接受功能需求，BUG 会走 Issue、代码改动会走 Pull Request
+        - label: 我已搜索现有 Discussions，没有找到相同或高度相似的需求
           required: true
+        - label: 我理解需求靠 Upvote / 👍 投票，不会用反复评论或催促来要求上线
+          required: true
+
+  - type: dropdown
+    id: request-type
+    attributes:
+      label: 建议类型
+      description: 选择最接近本次反馈的类型
+      options:
+        - 体验优化
+        - 新增功能
+        - 平台适配
+        - 文案 / 图标 / UI 调整
+        - 发布 / 构建 / 文档
+        - 其他
+      validations:
+        required: true
+
+  - type: checkboxes
+    id: platform
+    attributes:
+      label: 相关平台（可多选，不确定可留空）
+      options:
+        - label: Android
+        - label: Android TV
+        - label: iOS
+        - label: macOS
+        - label: Windows
+        - label: Linux
+        - label: 全平台 / 不确定
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景 / 遇到的问题
+      description: 现在哪里不方便、在什么场景下遇到、影响了谁
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的解决方式
+      description: 描述理想效果和考虑过的替代方案，而不只是一句“加个功能”
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: 补充信息（可选）
+      description: 截图、录屏、链接、竞品做法、相关 Issue / Discussion、受影响人群等

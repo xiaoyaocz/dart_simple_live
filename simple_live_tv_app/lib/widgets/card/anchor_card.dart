@@ -26,6 +26,9 @@ class AnchorCard extends StatefulWidget {
   final bool playing;
   final bool showLiveCover;
   final Function()? onTap;
+
+  /// 长按确认键回调，透传给 HighlightWidget；为空时确认键仅触发 onTap
+  final VoidCallback? onLongSelect;
   final AppFocusNode? focusNode;
   final AnchorCardDisplayStyle displayStyle;
 
@@ -42,6 +45,7 @@ class AnchorCard extends StatefulWidget {
     this.showLiveCover = false,
     this.focusNode,
     this.onTap,
+    this.onLongSelect,
     this.displayStyle = AnchorCardDisplayStyle.defaultList,
     super.key,
   });
@@ -84,6 +88,7 @@ class _AnchorCardState extends State<AnchorCard> {
                 roomId: widget.roomId,
               );
             },
+        onLongSelect: widget.onLongSelect,
         focusNode: focusNode,
         autofocus: widget.autofocus,
         borderRadius: AppStyle.radius16,

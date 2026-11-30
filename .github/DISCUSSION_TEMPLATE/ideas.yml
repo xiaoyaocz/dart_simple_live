@@ -6,6 +6,10 @@ body:
 
         这里用于提交新功能、体验优化、平台适配、文案 / 图标 / UI 调整等非 BUG 类需求。
 
+        > ⚠️ **提交前务必先看：[《绝对禁止更新的一些功能》清单](https://github.com/June6699/dart_simple_live/blob/master/README.md#绝对禁止更新的一些功能)**
+        >
+        > 清单内的功能（账号、充值、付费互动、社交、治理、官方活动、离线缓存、完整推荐流等）**确定不会做，提了也会被直接关闭**，请勿浪费彼此时间。
+
         提交前请先了解规则：
         - **先搜索，勿重复**：请先搜索已有 Discussion，相同需求请直接在原帖点 Upvote / 👍 并补充场景，不要重复开帖。
         - **用 Upvote 投票**：是否排期主要看主楼 Upvote / 👍 数量；评论只用于补充理由、场景和证据，反复评论或催促不会提高优先级。
@@ -17,6 +21,8 @@ body:
     attributes:
       label: 提交前确认（全部勾选）
       options:
+        - label: 我已经阅读《绝对禁止更新的一些功能》清单，确认我的需求不在其中
+          required: true
         - label: 我已经搜索过现有 Discussions，没有找到相同或高度相似的需求
           required: true
         - label: 我知道非 BUG 需求必须在 Discussions 公开讨论，其他用户给主楼点 Upvote / 👍 才算明确支持

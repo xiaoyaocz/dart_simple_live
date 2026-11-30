@@ -11,8 +11,6 @@ Desktop.ini
 .idea/
 .fleet/
 .vscode/
-simple_live_app/.vscode/settings.json
-simple_live_tv_app/.vscode/settings.json
 
 # =============================================================================
 # Local workspace metadata & agent caches
@@ -47,10 +45,8 @@ simple_live_tv_app/.vscode/settings.json
 
 # =============================================================================
 # Local build scripts & vendored third-party archives
+# (build_*.bat moved under /tools/, which is already ignored above)
 # =============================================================================
-build_android_apk.bat
-build_tv_apk.bat
-deploy_windows.bat
 third_party/mpv-dev-x86_64-20260828-git-182fa6ca49.7z
 third_party/ANGLE.7z
 
@@ -92,9 +88,7 @@ images/todo/
 !CONTRIBUTING.md
 !IPTV_SOURCES.md
 !**/README.md
-.codex/project-experience.md
 /learning/
 
 test_*.m3u
 *.tmp
-.DS_Store

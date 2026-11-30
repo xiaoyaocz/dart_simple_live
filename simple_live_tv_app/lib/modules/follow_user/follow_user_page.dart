@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -31,8 +32,11 @@ class _FollowUserPageState extends State<FollowUserPage> {
   final Map<String, AppFocusNode> _focusNodes = <String, AppFocusNode>{};
   final AppFocusNode _pageFocusNode = AppFocusNode();
 
-  /// 长按方向键翻页的触发闩：一次长按只翻一页，松开方向键后复位
-  bool _pageTurnRepeatLatch = false;
+  /// 长按方向键翻页的计时：边缘卡片按下时启动，到时翻页；松开即取消
+  Timer? _pageTurnTimer;
+
+  /// 一次长按只翻一页的闩：翻页后吞掉同一轮长按的后续 repeat，松开复位
+  bool _pageTurnLatch = false;
 
   /// 上一次触发封面补齐的发布修订号：避免每次重建都发起网络请求
   int _lastPreviewRevision = -1;
@@ -47,6 +51,7 @@ class _FollowUserPageState extends State<FollowUserPage> {
 
   @override
   void dispose() {
+    _pageTurnTimer?.cancel();
     _scrollController.dispose();
     _pageFocusNode.dispose();
     for (final node in _focusNodes.values) {
@@ -120,31 +125,48 @@ class _FollowUserPageState extends State<FollowUserPage> {
   }
 
   /// 关注页快捷键（Discussion #180）：
-  /// - 键鼠：PageUp/PageDown、Alt+左右方向键翻页（保留原有路径）；
-  /// - 遥控器：菜单键刷新当前页（新式遥控器长按 OK 会发菜单键，同样适用）；
-  /// - 遥控器长按方向键翻页：焦点在网格首/末卡片时，长按左/右方向键各产生一串
-  ///   KeyRepeatEvent，事件在网格边缘无处移动焦点才会冒泡到这里，天然等价"长按"；
-  ///   网格中间按住方向键仍只移动焦点，不会误触发翻页。
+  /// - 遥控器方向键：焦点在边缘卡片（第一个/最后一个）时长按 500ms 翻上/下一页，
+  ///   短按不移动；中间卡片方向键保持默认焦点移动，不会误触翻页；
+  /// - 遥控器确认键：长按刷新当前页（卡片 onLongSelect 传入），短按进直播间；
+  /// - 菜单键（contextMenu）：有独立菜单键的设备直接刷新；
+  /// - 键鼠：PageUp/PageDown、Alt+左右方向键翻页（保留原有路径）。
+  /// 快捷键仅注册在关注页，不影响其他页面。
   KeyEventResult _handleShortcutKey(FocusNode node, KeyEvent event) {
     final service = FollowUserService.instance;
     final key = event.logicalKey;
+    final isHorizontal =
+        key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight;
 
     if (event is KeyUpEvent) {
-      if (key == LogicalKeyboardKey.arrowLeft ||
-          key == LogicalKeyboardKey.arrowRight) {
-        _pageTurnRepeatLatch = false;
+      if (isHorizontal) {
+        _cancelPageTurn();
       }
       return KeyEventResult.ignored;
     }
 
-    // 菜单键刷新当前页：不依赖分页开关，与底部"刷新当前页"按钮同源。
-    // Android 的 KEYCODE_MENU 与桌面右键菜单键都映射到 contextMenu
+    // 菜单键刷新当前页：Android KEYCODE_MENU 与桌面菜单键均映射 contextMenu，
+    // 不依赖分页开关，与底部"刷新当前页"按钮同源
     if (event is KeyDownEvent && key == LogicalKeyboardKey.contextMenu) {
       service.refreshCurrentPageStatus();
       return KeyEventResult.handled;
     }
 
-    if (event is KeyDownEvent && service.paginationEnabled.value) {
+    // 焦点在页面空白节点时确认键直接刷新（进页瞬间焦点尚未落到卡片的兜底）
+    if (event is KeyDownEvent &&
+        (key == LogicalKeyboardKey.select ||
+            key == LogicalKeyboardKey.enter) &&
+        FocusManager.instance.primaryFocus == _pageFocusNode) {
+      service.refreshCurrentPageStatus();
+      return KeyEventResult.handled;
+    }
+
+    if (!service.paginationEnabled.value) {
+      return KeyEventResult.ignored;
+    }
+
+    // 键鼠翻页：PageUp/PageDown、Alt+方向键
+    if (event is KeyDownEvent) {
       final altPressed = HardwareKeyboard.instance.isAltPressed;
       if (key == LogicalKeyboardKey.pageDown ||
           (altPressed && key == LogicalKeyboardKey.arrowRight)) {
@@ -156,36 +178,55 @@ class _FollowUserPageState extends State<FollowUserPage> {
         _turnPage(next: false);
         return KeyEventResult.handled;
       }
-      return KeyEventResult.ignored;
     }
 
-    // 长按方向键翻页：仅在网格边缘卡片处生效；一次长按只翻一页
-    if (event is KeyRepeatEvent &&
-        service.paginationEnabled.value &&
-        !_pageTurnRepeatLatch) {
-      final focusedIndex = _focusedCardIndex();
-      if (focusedIndex != null) {
-        if (key == LogicalKeyboardKey.arrowRight &&
-            focusedIndex >= service.list.length - 1) {
-          _pageTurnRepeatLatch = true;
-          _turnPage(next: true);
+    // 遥控器长按方向键翻页：仅边缘卡片生效
+    if (isHorizontal) {
+      if (event is KeyDownEvent) {
+        if (_pageTurnArmedFor(key)) {
+          _startPageTurnTimer(key);
           return KeyEventResult.handled;
         }
-        if (key == LogicalKeyboardKey.arrowLeft && focusedIndex <= 0) {
-          _pageTurnRepeatLatch = true;
-          _turnPage(next: false);
-          return KeyEventResult.handled;
-        }
+        return KeyEventResult.ignored;
       }
-      // 焦点在页面空白处时长按 OK/确认键也可刷新当前页
-      if ((key == LogicalKeyboardKey.select ||
-              key == LogicalKeyboardKey.enter) &&
-          FocusManager.instance.primaryFocus == _pageFocusNode) {
-        service.refreshCurrentPageStatus();
+      // 计时期间（含已翻页）持续吞掉 repeat，保证一次长按只翻一页
+      if (event is KeyRepeatEvent &&
+          (_pageTurnTimer != null || _pageTurnLatch)) {
         return KeyEventResult.handled;
       }
     }
     return KeyEventResult.ignored;
+  }
+
+  /// 当前方向键是否处于可翻页边缘：右键需焦点在最后一个卡片，左键需在第一个
+  bool _pageTurnArmedFor(LogicalKeyboardKey key) {
+    final focusedIndex = _focusedCardIndex();
+    if (focusedIndex == null) {
+      return false;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      return focusedIndex >= FollowUserService.instance.list.length - 1;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      return focusedIndex <= 0;
+    }
+    return false;
+  }
+
+  /// 启动长按翻页计时：到时翻页并置闩，同一轮长按不再重复触发
+  void _startPageTurnTimer(LogicalKeyboardKey key) {
+    _pageTurnTimer = Timer(kLongPressTimeout, () {
+      _pageTurnTimer = null;
+      _pageTurnLatch = true;
+      _turnPage(next: key == LogicalKeyboardKey.arrowRight);
+    });
+  }
+
+  /// 松开方向键：取消计时并复位闩
+  void _cancelPageTurn() {
+    _pageTurnTimer?.cancel();
+    _pageTurnTimer = null;
+    _pageTurnLatch = false;
   }
 
   /// 当前获得焦点的网格卡片在当前分页中的下标；焦点不在卡片上时返回 null
@@ -364,6 +405,9 @@ class _FollowUserPageState extends State<FollowUserPage> {
                           displayStyle: layout.displayStyle,
                           autofocus: isCurrent,
                           focusNode: _focusNodeFor(item.id),
+                          onLongSelect:
+                              FollowUserService
+                              .instance.refreshCurrentPageStatus,
                           onTap: () async {
                             final resolved = await FollowUserService.instance
                                 .resolveFollowBeforeEnter(item);

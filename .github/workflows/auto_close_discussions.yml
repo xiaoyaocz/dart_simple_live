@@ -1,0 +1,32 @@
+name: auto-close-discussions
+
+on:
+  schedule:
+    # 每 30 分钟运行一次；到点的讨论在最近一次运行时被关闭
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只报告不真正关闭"
+        type: boolean
+        default: false
+
+jobs:
+  auto-close:
+    runs-on: ubuntu-latest
+    permissions:
+      discussions: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Close target discussions
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MODE: cloud
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: node .github/scripts/close_m26nop_discussions.mjs

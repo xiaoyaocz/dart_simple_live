@@ -2,25 +2,28 @@ body:
   - type: markdown
     attributes:
       value: |
-        ## 功能建议 / 体验优化
+        ## 功能建议 / 体验优化 / 平台适配
 
-        欢迎提交新功能、体验优化、平台适配、文案 / 图标 / UI 调整等非 BUG 类需求。
+        这里用于提交新功能、体验优化、平台适配、文案 / 图标 / UI 调整等非 BUG 类需求。
 
-        提交前请先了解社区规则：
+        开源维护完全靠作者用爱发电，为了判断需求是否合理、值得排期，**请务必把下面的信息填写完整、越具体越好**。信息不全、只写一句“加个某某功能”的帖子，作者无法理解你的真实诉求，可能直接忽略或关闭。
+
+        提交前请先了解规则：
         - **先搜索，勿重复**：请先搜索已有 Discussion，相同需求请直接在原帖点 Upvote / 👍 并补充场景，不要重复开帖。
         - **用 Upvote 投票**：是否排期主要看主楼 Upvote / 👍 数量；评论只用于补充理由、场景和证据，反复评论或催促不会提高优先级。
         - **非 BUG 不进 Issues**：可复现的程序错误才走 [Issues BUG 模板](https://github.com/June6699/dart_simple_live/issues/new?template=bug.yml)，发错地方可能被直接关闭。
-        - **说清场景而非派单**：请描述真实使用场景和期望效果，而不是只写“加一个某某功能”。
         - IPTV 直播源的失效 / 卡顿 / 不稳定问题不在此受理，仅接受 PR（也可自建 / 自定义源）；IPTV 相关的功能增强建议仍可在此提出。
 
   - type: checkboxes
-    id: before-posting
+    id: voting-rule
     attributes:
-      label: 提交前确认
+      label: 提交前确认（全部勾选）
       options:
-        - label: 我已搜索现有 Discussions，没有找到相同或高度相似的需求
+        - label: 我已经搜索过现有 Discussions，没有找到相同或高度相似的需求
           required: true
-        - label: 我理解需求靠 Upvote / 👍 投票，不会用反复评论或催促来要求上线
+        - label: 我知道非 BUG 需求必须在 Discussions 公开讨论，其他用户给主楼点 Upvote / 👍 才算明确支持
+          required: true
+        - label: 我知道评论只用于补充理由、场景和证据，不能靠反复评论或催促要求上线
           required: true
 
   - type: dropdown
@@ -38,37 +41,86 @@ body:
       validations:
         required: true
 
-  - type: checkboxes
+  - type: dropdown
     id: platform
     attributes:
-      label: 相关平台（可多选，不确定可留空）
+      label: 相关平台
+      description: 这个建议主要针对哪个客户端；跨平台请选“全平台 / 不确定”
       options:
-        - label: Android
-        - label: Android TV
-        - label: iOS
-        - label: macOS
-        - label: Windows
-        - label: Linux
-        - label: 全平台 / 不确定
+        - Android
+        - Android TV
+        - iOS
+        - macOS
+        - Windows
+        - Linux
+        - 全平台 / 不确定
+      validations:
+        required: true
+
+  - type: input
+    id: app-version
+    attributes:
+      label: 应用版本号
+      description: 你当前安装的版本，可在“我的 / 设置 → 关于”里查看；TV 端填 tv 开头版本
+      placeholder: 例如 1.13.4 或 tv1.8.4
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号 / 操作系统版本
+      description: 手机、电视盒子、电脑的具体型号和系统版本；TV 端请写清品牌型号
+      placeholder: 例如 小米电视盒子 S / Android TV 12，或 iPhone 13 / iOS 18
+    validations:
+      required: true
 
   - type: textarea
     id: problem
     attributes:
-      label: 使用场景 / 遇到的问题
-      description: 现在哪里不方便、在什么场景下遇到、影响了谁
+      label: 你遇到的问题或不便
+      description: 现在哪里不方便、在什么场景下遇到、具体表现是什么、影响了什么操作
     validations:
       required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: 出现 / 需求频率
+      description: 这个问题或需求在你日常使用中出现的频率
+      options:
+        - 每次使用都会遇到
+        - 经常遇到
+        - 偶尔遇到
+        - 一次性 / 低频需求
 
   - type: textarea
     id: proposal
     attributes:
-      label: 期望的解决方式
-      description: 描述理想效果和考虑过的替代方案，而不只是一句“加个功能”
+      label: 你希望的解决方式
+      description: 请描述理想效果和具体交互，而不是只写“加一个某某功能”；如果有明确的设计想法请写清楚
     validations:
       required: true
 
   - type: textarea
+    id: value
+    attributes:
+      label: 这个建议能帮助谁、为什么值得做
+      description: 请说明受影响的用户群体、你的使用频率、目前有没有替代方案，以及为什么值得优先处理
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: 你愿意提供的协助（可选）
+      options:
+        - label: 愿意在新版本发布后协助测试、验证效果
+        - label: 愿意提供截图、录屏或日志
+        - label: 我有开发能力，愿意尝试提交 Pull Request
+
+  - type: textarea
     id: references
     attributes:
-      label: 补充信息（可选）
-      description: 截图、录屏、链接、竞品做法、相关 Issue / Discussion、受影响人群等
+      label: 参考信息（可选）
+      description: 截图、录屏、链接、竞品做法、相关 Discussion 或 Issue 等

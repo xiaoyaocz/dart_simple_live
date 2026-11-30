@@ -38,8 +38,8 @@ body:
         - 文案 / 图标 / UI 调整
         - 发布 / 构建 / 文档
         - 其他
-      validations:
-        required: true
+    validations:
+      required: true
 
   - type: dropdown
     id: platform
@@ -54,8 +54,8 @@ body:
         - Windows
         - Linux
         - 全平台 / 不确定
-      validations:
-        required: true
+    validations:
+      required: true
 
   - type: input
     id: app-version

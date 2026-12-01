@@ -3,6 +3,10 @@ package com.xycz.simple_live_tv
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import io.flutter.embedding.android.FlutterActivity
@@ -13,6 +17,9 @@ class MainActivity : FlutterActivity() {
     private var appWindowChannel: MethodChannel? = null
     private var imeChannel: MethodChannel? = null
     private var lastWindowState: Map<String, Any>? = null
+    private var keyEventChannel: MethodChannel? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val longPressRunnables = HashMap<Int, Runnable>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -56,6 +63,61 @@ class MainActivity : FlutterActivity() {
             }
         }
         emitWindowState(force = true)
+        keyEventChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            KEY_EVENT_CHANNEL,
+        )
+    }
+
+    /**
+     * 长按检测放在原生 Activity 层，而不是 Dart 的 Timer：
+     * 这里直接接收系统标准化后的 KeyEvent，只在真正 ACTION_DOWN 时启动、
+     * 真正 ACTION_UP 时取消，不依赖 Flutter 对 Down/Repeat/Up 的二次分类，
+     * 也不依赖遥控器是否上报 repeat，因此在定制/红外盒子上行为一致。
+     * 到点只回调一次，由 Flutter 侧按当前焦点决定具体动作。
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event != null && isWatchedKey(keyCode) && event.repeatCount == 0) {
+            scheduleLongPress(keyCode)
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (isWatchedKey(keyCode)) {
+            cancelLongPress(keyCode)
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    private fun scheduleLongPress(keyCode: Int) {
+        cancelLongPress(keyCode)
+        val runnable = Runnable {
+            longPressRunnables.remove(keyCode)
+            keyEventChannel?.invokeMethod(
+                "onLongPress",
+                mapOf("keyCode" to keyCode),
+            )
+        }
+        longPressRunnables[keyCode] = runnable
+        mainHandler.postDelayed(
+            runnable,
+            ViewConfiguration.getLongPressTimeout().toLong(),
+        )
+    }
+
+    private fun cancelLongPress(keyCode: Int) {
+        longPressRunnables.remove(keyCode)?.let { mainHandler.removeCallbacks(it) }
+    }
+
+    private fun isWatchedKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER,
+        KeyEvent.KEYCODE_SPACE -> true
+        else -> false
     }
 
     /**
@@ -179,6 +241,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val APP_WINDOW_CHANNEL = "simple_live_tv/app_window"
         private const val IME_CHANNEL = "simple_live_tv/ime"
+        private const val KEY_EVENT_CHANNEL = "simple_live_tv/key_event"
         private const val WINDOWING_MODE_FREEFORM = 5
     }
 }

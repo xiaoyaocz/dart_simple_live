@@ -41,6 +41,7 @@ import 'package:simple_live_tv_app/services/follow_user_service.dart';
 import 'package:simple_live_tv_app/services/iptv_service.dart';
 import 'package:simple_live_tv_app/services/kuaishou_account_service.dart';
 import 'package:simple_live_tv_app/services/local_storage_service.dart';
+import 'package:simple_live_tv_app/services/native_key_service.dart';
 import 'package:simple_live_tv_app/services/profile_backup_service.dart';
 import 'package:simple_live_tv_app/services/sync_service.dart';
 import 'package:window_manager/window_manager.dart';
@@ -255,6 +256,8 @@ Future initServices() async {
   //本地存储
   Log.d("Init LocalStorage Service");
   await Get.put(LocalStorageService()).init();
+  // 原生按键长按通道（仅 Android 生效，单例构造即绑定 handler）
+  NativeKeyService.instance;
   await Get.put(DBService()).init();
   await Get.put(IptvService()).init();
   Get.put(CurrentRoomService());

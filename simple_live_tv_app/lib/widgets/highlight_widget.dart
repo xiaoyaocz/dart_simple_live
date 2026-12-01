@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:simple_live_tv_app/app/app_focus_node.dart';
 import 'package:simple_live_tv_app/app/app_style.dart';
+import 'package:simple_live_tv_app/services/native_key_service.dart';
 
 typedef FocusOnKeyDownCallback = KeyEventResult Function();
 
@@ -52,21 +53,85 @@ class HighlightWidget extends StatefulWidget {
 }
 
 class _HighlightWidgetState extends State<HighlightWidget> {
-  /// 长按确认键的计时：未触发前可在 KeyUp 取消，触发后改走长按回调
+  /// 桌面端长按确认键的计时：未触发前可在 KeyUp 取消，触发后走长按回调
   Timer? _longSelectTimer;
   bool _longSelectFired = false;
+
+  /// Android 端原生系统长按订阅
+  StreamSubscription<int>? _nativeLongPressSub;
+  bool _confirmHeld = false;
+  bool _nativeLongPressFired = false;
+
+  bool get _useNativeLongPress => NativeKeyService.instance.supported;
 
   bool _isConfirmKey(LogicalKeyboardKey key) =>
       key == LogicalKeyboardKey.enter ||
       key == LogicalKeyboardKey.select ||
       key == LogicalKeyboardKey.space;
 
-  /// 确认键按下：未配置长按回调时立即触发 onTap（保持原行为）；
-  /// 配置长按回调时启动计时，短按延迟到 KeyUp 再触发，长按到时触发 onLongSelect
+  @override
+  void initState() {
+    super.initState();
+    if (_useNativeLongPress) {
+      _nativeLongPressSub = NativeKeyService.instance.onLongPress.listen(
+        _handleNativeLongPress,
+      );
+    }
+  }
+
+  /// 确认键按下：按平台选择长按判定方式
   KeyEventResult _handleConfirmDown() {
     if (widget.onTap == null) {
       return KeyEventResult.ignored;
     }
+    return _useNativeLongPress
+        ? _handleConfirmDownNative()
+        : _handleConfirmDownTimer();
+  }
+
+  // ===== Android 原生系统长按路径 =====
+
+  KeyEventResult _handleConfirmDownNative() {
+    // 未配置长按回调时立即触发 onTap，保持原行为
+    if (widget.onLongSelect == null) {
+      widget.onTap!();
+      return KeyEventResult.handled;
+    }
+    _confirmHeld = true;
+    _nativeLongPressFired = false;
+    return KeyEventResult.handled;
+  }
+
+  void _handleNativeLongPress(int keyCode) {
+    if (!_confirmHeld ||
+        !NativeKeyService.isConfirmKeyCode(keyCode) ||
+        !widget.focusNode.hasFocus) {
+      return;
+    }
+    _nativeLongPressFired = true;
+    widget.onLongSelect!();
+  }
+
+  KeyEventResult _handleConfirmUpNative() {
+    _confirmHeld = false;
+    if (widget.onLongSelect == null) {
+      return KeyEventResult.ignored;
+    }
+    // 长按已由原生事件触发，松开只复位
+    if (_nativeLongPressFired) {
+      _nativeLongPressFired = false;
+      return KeyEventResult.handled;
+    }
+    if (widget.onTap == null) {
+      return KeyEventResult.ignored;
+    }
+    widget.onTap!();
+    return KeyEventResult.handled;
+  }
+
+  // ===== 桌面 Timer 长按路径（保留原逻辑） =====
+
+  KeyEventResult _handleConfirmDownTimer() {
     if (widget.onLongSelect == null) {
       widget.onTap!();
       return KeyEventResult.handled;
@@ -81,8 +146,7 @@ class _HighlightWidgetState extends State<HighlightWidget> {
     return KeyEventResult.handled;
   }
 
-  /// 确认键松开：长按已触发则只复位；否则按短按触发 onTap
-  KeyEventResult _handleConfirmUp() {
+  KeyEventResult _handleConfirmUpTimer() {
     _longSelectTimer?.cancel();
     _longSelectTimer = null;
     if (widget.onLongSelect == null) {
@@ -99,8 +163,16 @@ class _HighlightWidgetState extends State<HighlightWidget> {
     return KeyEventResult.handled;
   }
 
+  /// 确认键松开：按平台选择对应处理
+  KeyEventResult _handleConfirmUp() {
+    return _useNativeLongPress
+        ? _handleConfirmUpNative()
+        : _handleConfirmUpTimer();
+  }
+
   @override
   void dispose() {
+    _nativeLongPressSub?.cancel();
     _longSelectTimer?.cancel();
     super.dispose();
   }

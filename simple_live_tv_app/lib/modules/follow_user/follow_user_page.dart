@@ -16,6 +16,7 @@ import 'package:simple_live_tv_app/models/db/follow_user_tag.dart';
 import 'package:simple_live_tv_app/services/current_room_service.dart';
 import 'package:simple_live_tv_app/services/db_service.dart';
 import 'package:simple_live_tv_app/services/follow_user_service.dart';
+import 'package:simple_live_tv_app/services/native_key_service.dart';
 import 'package:simple_live_tv_app/widgets/app_scaffold.dart';
 import 'package:simple_live_tv_app/widgets/button/highlight_button.dart';
 import 'package:simple_live_tv_app/widgets/card/anchor_card.dart';
@@ -38,12 +39,20 @@ class _FollowUserPageState extends State<FollowUserPage> {
   /// 一次长按只翻一页的闩：翻页后吞掉同一轮长按的后续 repeat，松开复位
   bool _pageTurnLatch = false;
 
+  /// Android 原生长按订阅：替代 Timer，跨盒子一致
+  StreamSubscription<int>? _nativeLongPressSub;
+
   /// 上一次触发封面补齐的发布修订号：避免每次重建都发起网络请求
   int _lastPreviewRevision = -1;
 
   @override
   void initState() {
     super.initState();
+    if (NativeKeyService.instance.supported) {
+      _nativeLongPressSub = NativeKeyService.instance.onLongPress.listen(
+        _handleNativeLongPress,
+      );
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_enterPage());
     });
@@ -51,6 +60,7 @@ class _FollowUserPageState extends State<FollowUserPage> {
 
   @override
   void dispose() {
+    _nativeLongPressSub?.cancel();
     _pageTurnTimer?.cancel();
     _scrollController.dispose();
     _pageFocusNode.dispose();
@@ -125,11 +135,12 @@ class _FollowUserPageState extends State<FollowUserPage> {
   }
 
   /// 关注页快捷键（Discussion #180）：
-  /// - 遥控器方向键：焦点在边缘卡片（第一个/最后一个）时长按 500ms 翻上/下一页，
+  /// - 遥控器方向键：焦点在边缘卡片（第一个/最后一个）时长按翻上/下一页，
   ///   短按不移动；中间卡片方向键保持默认焦点移动，不会误触翻页；
   /// - 遥控器确认键：长按刷新当前页（卡片 onLongSelect 传入），短按进直播间；
   /// - 菜单键（contextMenu）：有独立菜单键的设备直接刷新；
   /// - 键鼠：PageUp/PageDown、Alt+左右方向键翻页（保留原有路径）。
+  /// Android 长按由原生系统判定（不依赖 Flutter 事件序列），桌面端回退 Timer。
   /// 快捷键仅注册在关注页，不影响其他页面。
   KeyEventResult _handleShortcutKey(FocusNode node, KeyEvent event) {
     final service = FollowUserService.instance;
@@ -182,6 +193,14 @@ class _FollowUserPageState extends State<FollowUserPage> {
 
     // 遥控器长按方向键翻页：仅边缘卡片生效
     if (isHorizontal) {
+      if (NativeKeyService.instance.supported) {
+        // Android 长按由原生 channel 判定；边缘卡片吞掉 DOWN 以保持焦点，
+        // 非边缘保持 ignored，让默认焦点移动正常工作
+        if (event is KeyDownEvent && _pageTurnArmedFor(key)) {
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      }
       if (event is KeyDownEvent) {
         if (_pageTurnArmedFor(key)) {
           _startPageTurnTimer(key);
@@ -189,13 +208,28 @@ class _FollowUserPageState extends State<FollowUserPage> {
         }
         return KeyEventResult.ignored;
       }
-      // 计时期间（含已翻页）持续吞掉 repeat，保证一次长按只翻一页
+      // 桌面 Timer 路径：计时期间（含已翻页）持续吞掉 repeat，保证一次长按只翻一页
       if (event is KeyRepeatEvent &&
           (_pageTurnTimer != null || _pageTurnLatch)) {
         return KeyEventResult.handled;
       }
     }
     return KeyEventResult.ignored;
+  }
+
+  /// 原生系统长按回调：方向键在边缘卡片时翻页，其余长按忽略
+  void _handleNativeLongPress(int keyCode) {
+    final LogicalKeyboardKey logicalKey;
+    if (NativeKeyService.isLeftKeyCode(keyCode)) {
+      logicalKey = LogicalKeyboardKey.arrowLeft;
+    } else if (NativeKeyService.isRightKeyCode(keyCode)) {
+      logicalKey = LogicalKeyboardKey.arrowRight;
+    } else {
+      return;
+    }
+    if (_pageTurnArmedFor(logicalKey)) {
+      _turnPage(next: logicalKey == LogicalKeyboardKey.arrowRight);
+    }
   }
 
   /// 当前方向键是否处于可翻页边缘：右键需焦点在最后一个卡片，左键需在第一个

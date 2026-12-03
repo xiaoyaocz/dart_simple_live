@@ -10,6 +10,10 @@ import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/scripts/douyin_sign.dart';
 
 class DouyinSite implements LiveSite {
+  DouyinSite({this.strictQuality = false});
+
+  final bool strictQuality;
+
   @override
   String id = "douyin";
 
@@ -601,14 +605,29 @@ class DouyinSite implements LiveSite {
   /// 通过WebRid访问直播间网页，从网页HTML中获取直播间信息
   /// - [webRid] 直播间RID
   /// - 返回直播间信息
-  Future<LiveRoomDetail> _getRoomDetailByWebRidHtml(String webRid) async {
-    var roomData = await _getRoomDataByHtml(webRid);
+  Future<LiveRoomDetail> _getRoomDetailByWebRidHtml(
+    String webRid, {
+    bool reuseSession = false,
+  }) async {
+    var roomData = await _getRoomDataByHtml(webRid, reuseSession: reuseSession);
     var roomId = roomData["roomStore"]["roomInfo"]["room"]["id_str"].toString();
     var userUniqueId =
         roomData["userStore"]?["odin"]?["user_unique_id"]?.toString() ??
         generateRandomNumber(12).toString();
 
-    var room = roomData["roomStore"]["roomInfo"]["room"];
+    final roomInfo = roomData["roomStore"]["roomInfo"];
+    var room = roomInfo["room"];
+    final webStream = roomInfo['web_stream_url'];
+    var stream = room['stream_url'];
+    if (strictQuality) {
+      final bestWeb = _parsePlayQualities(webStream)
+          .where((quality) => quality.isAvailable).firstOrNull;
+      final bestRoom = _parsePlayQualities(stream)
+          .where((quality) => quality.isAvailable).firstOrNull;
+      if (bestWeb != null && (bestRoom == null || bestWeb.sort >= bestRoom.sort)) {
+        stream = webStream;
+      }
+    }
     final webPartition = douyinWebPartition(
       room,
       roomData['roomStore']['roomInfo'],
@@ -660,7 +679,7 @@ class DouyinSite implements LiveSite {
         userId: userUniqueId,
         cookie: headers["cookie"],
       ),
-      data: roomStatus ? room["stream_url"] : {},
+      data: roomStatus ? stream : {},
     );
   }
 
@@ -697,26 +716,46 @@ class DouyinSite implements LiveSite {
 
   /// 通过webRid获取直播间Web信息
   /// - [webRid] 直播间RID
-  Future<Map> _getRoomDataByHtml(String webRid) async {
-    var dyCookie = await _getWebCookie(webRid);
-    var result = await HttpClient.instance.getText(
-      "https://live.douyin.com/$webRid",
-      queryParameters: {},
-      header: {
-        "Authority": kDefaultAuthority,
-        "Referer": kDefaultReferer,
-        "Cookie": dyCookie,
-        "User-Agent": kDefaultUserAgent,
-      },
-    );
+  Future<Map> _getRoomDataByHtml(String webRid, {bool reuseSession = false}) async {
+    Future<Map> load(String cookie) async {
+      final result = await HttpClient.instance.getText(
+        "https://live.douyin.com/$webRid",
+        queryParameters: {},
+        header: {
+          "Authority": kDefaultAuthority,
+          "Referer": kDefaultReferer,
+          "Cookie": cookie,
+          "User-Agent": kDefaultUserAgent,
+        },
+      );
+      return _parseRoomPage(result);
+    }
+    if (reuseSession) {
+      final session = await getRequestHeaders();
+      try {
+        return await load(session['cookie'] as String);
+      } catch (_) {
+        // Some pages need a freshly issued visitor cookie.
+      }
+    }
+    return load(await _getWebCookie(webRid));
+  }
 
+  Map _parseRoomPage(String result) {
     // 先解码脚本中的 JSON 字符串，避免手动反转义破坏标题等字段。
-    final chunks = RegExp(
+    final matches = RegExp(
       r'self\.__(?:next|pace)_f\.push\(\s*\[\s*\d+\s*,\s*("(?:\\.|[^"\\])*")\s*\]\s*\)',
     ).allMatches(result);
-    for (final chunk in chunks) {
+    final chunks = <String>[];
+    for (final match in matches) {
       try {
-        final payload = json.decode(chunk.group(1)!) as String;
+        chunks.add(json.decode(match.group(1)!) as String);
+      } on FormatException {
+        // Other scripts may still contain usable room data.
+      }
+    }
+    for (final payload in chunks) {
+      try {
         final start = RegExp(r'\{\s*"state"\s*:').firstMatch(payload)?.start;
         if (start == null) continue;
         var depth = 0;
@@ -741,7 +780,10 @@ class DouyinSite implements LiveSite {
             final state = data['state'];
             final store = state is Map ? state['roomStore'] : null;
             final info = store is Map ? store['roomInfo'] : null;
-            if (info is Map && info['room'] is Map) return state as Map;
+            if (info is Map && info['room'] is Map) {
+              _resolveWebStreamData(info, chunks);
+              return state as Map;
+            }
             break;
           }
         }
@@ -751,6 +793,37 @@ class DouyinSite implements LiveSite {
       }
     }
     throw CoreError('抖音网页未返回有效直播间数据，可能需要验证或页面结构已变化');
+  }
+
+  void _resolveWebStreamData(Map roomInfo, List<String> chunks) {
+    final pulls = <Map>[];
+    for (final item in [roomInfo['room']['stream_url'], roomInfo['web_stream_url']]) {
+      if (item is! Map) continue;
+      final sdk = item['live_core_sdk_data'];
+      final pull = sdk is Map ? sdk['pull_data'] : null;
+      final data = pull is Map ? pull['stream_data'] : null;
+      if (data is String && RegExp(r'^\$[0-9a-f]+$').hasMatch(data)) {
+        pulls.add(pull as Map);
+      }
+    }
+    if (pulls.isEmpty) return;
+    // React's T records specify the length in UTF-8 bytes and may span scripts.
+    final bytes = utf8.encode(chunks.join());
+    final records = latin1.decode(bytes);
+    for (final pull in pulls) {
+      final id = (pull['stream_data'] as String).substring(1);
+      final match = RegExp('(?:^|\\n|})$id:T([0-9a-f]+),').firstMatch(records);
+      if (match == null) continue;
+      final length = int.tryParse(match[1]!, radix: 16);
+      if (length == null || length > bytes.length - match.end) continue;
+      try {
+        final value = utf8.decode(bytes.sublist(match.end, match.end + length));
+        final decoded = json.decode(value);
+        if (decoded is Map && decoded['data'] is Map) pull['stream_data'] = decoded;
+      } on FormatException {
+        // A malformed record must not invalidate the rest of the room metadata.
+      }
+    }
   }
 
   Future<LiveSubCategory?> getRoomGameCategory(String webRid) async {
@@ -911,10 +984,39 @@ class DouyinSite implements LiveSite {
   Future<List<LivePlayQuality>> getPlayQualites({
     required LiveRoomDetail detail,
   }) async {
+    final primary = _parsePlayQualities(detail.data);
+    final args = detail.danmakuData;
+    if (!strictQuality ||
+        !detail.status ||
+        args is! DouyinDanmakuArgs ||
+        (primary.isNotEmpty && primary.first.isAvailable)) {
+      return primary;
+    }
+    try {
+      final web = await _getRoomDetailByWebRidHtml(args.webRid, reuseSession: true)
+          .timeout(const Duration(seconds: 4));
+      final webArgs = web.danmakuData;
+      if (!web.status || webArgs is! DouyinDanmakuArgs ||
+          webArgs.roomId != args.roomId) return primary;
+      final merged = {for (final tier in primary) tier.quality: tier};
+      for (final tier in _parsePlayQualities(web.data)) {
+        if (tier.isAvailable && merged[tier.quality]?.isAvailable != true) {
+          merged[tier.quality] = tier;
+        }
+      }
+      return merged.values.toList()..sort((a, b) => b.sort.compareTo(a.sort));
+    } catch (error) {
+      CoreLog.w('抖音网页画质补查失败：${error.runtimeType}');
+      return primary;
+    }
+  }
+
+  List<LivePlayQuality> _parsePlayQualities(dynamic data) {
     List<LivePlayQuality> qualities = [];
 
     try {
-      var liveCoreData = detail.data["live_core_sdk_data"];
+      if (data is! Map) return qualities;
+      var liveCoreData = data["live_core_sdk_data"];
 
       if (liveCoreData == null) {
         return qualities;
@@ -930,13 +1032,19 @@ class DouyinSite implements LiveSite {
 
       var qulityList = options?["qualities"];
 
-      var streamData = pullData["stream_data"]?.toString() ?? "";
+      final streamData = pullData["stream_data"];
+      final decoded = streamData is Map
+          ? streamData
+          : streamData is String && streamData.trimLeft().startsWith('{')
+              ? json.decode(streamData)
+              : null;
 
-      if (!streamData.startsWith('{')) {
-        var flvList = (detail.data["flv_pull_url"] as Map).values
+      if (decoded is! Map || decoded['data'] is! Map) {
+        if (strictQuality) return qualities;
+        var flvList = (data["flv_pull_url"] as Map).values
             .cast<String>()
             .toList();
-        var hlsList = (detail.data["hls_pull_url_map"] as Map).values
+        var hlsList = (data["hls_pull_url_map"] as Map).values
             .cast<String>()
             .toList();
         for (var quality in qulityList) {
@@ -961,19 +1069,19 @@ class DouyinSite implements LiveSite {
           }
         }
       } else {
-        var qualityData = json.decode(streamData)["data"] as Map;
+        final qualityData = decoded['data'] as Map;
         final streams =
             <String, ({LivePlayQuality quality, Set<String> urls, Map stream})>{};
 
         for (var quality in qulityList) {
           final key = quality["sdk_key"];
           final stream = qualityData[key];
-          if (stream is! Map) continue;
+          if (stream is! Map && !strictQuality) continue;
           final urls = <String>{};
           // Try the alternate CDN before switching transports.
           for (final format in ['flv', 'hls']) {
             for (final route in ['main', 'backup']) {
-              final endpoint = stream[route];
+              final endpoint = stream is Map ? stream[route] : null;
               final url = endpoint is Map ? endpoint[format] : null;
               if (url is! String) continue;
               final uri = Uri.tryParse(url);
@@ -990,21 +1098,44 @@ class DouyinSite implements LiveSite {
             sort: quality["level"],
             frameRate:
                 metadataFrameRate(quality) ??
-                _streamFrameRate(stream["main"]) ??
-                _streamFrameRate(stream["backup"]),
+                _streamFrameRate(stream is Map ? stream["main"] : null) ??
+                _streamFrameRate(stream is Map ? stream["backup"] : null),
+            isAvailable: urls.isNotEmpty,
             data: urls.toList(),
           );
-          if (urls.isNotEmpty) {
+          if (urls.isNotEmpty || strictQuality) {
             qualities.add(qualityItem);
-            if (key is String) {
+            if (key is String && stream is Map && urls.isNotEmpty) {
               streams[key] = (quality: qualityItem, urls: urls, stream: stream);
             }
           }
         }
 
+        if (strictQuality) {
+          // A URL shared by different tiers cannot establish the higher tier.
+          final lowerRoutes = <Uri>{};
+          final order = List<int>.generate(qualities.length, (i) => i)
+            ..sort((a, b) => qualities[a].sort.compareTo(qualities[b].sort));
+          for (final i in order) {
+            final quality = qualities[i];
+            final urls = List<String>.from(quality.data);
+            final distinct = urls
+                .where((url) => !lowerRoutes.contains(_qualityRouteKey(url)))
+                .toList();
+            lowerRoutes.addAll(urls.map(_qualityRouteKey));
+            qualities[i] = LivePlayQuality(
+              quality: quality.quality,
+              sort: quality.sort,
+              frameRate: quality.frameRate,
+              data: distinct,
+              isAvailable: distinct.isNotEmpty,
+            );
+          }
+        }
+
         // 原画有时重复下发某个低档的全部地址。独立原画流始终保留。
         final original = streams['origin'];
-        if (original != null) {
+        if (!strictQuality && original != null) {
           for (final entry in streams.entries) {
             final alias = entry.value;
             if (entry.key == 'origin' ||
@@ -1045,11 +1176,20 @@ class DouyinSite implements LiveSite {
       CoreLog.error('抖音清晰度解析失败：${e.runtimeType}');
     }
     // var qualityData = json.decode(
-    //     detail.data["live_core_sdk_data"]["pull_data"]["stream_data"])["data"];
+    //     data["live_core_sdk_data"]["pull_data"]["stream_data"])["data"];
 
     qualities.sort((a, b) => b.sort.compareTo(a.sort));
     _logDebug("获取到的画质列表: ${qualities.map((q) => q.quality).toList()}");
     return qualities;
+  }
+
+  Uri _qualityRouteKey(String url) {
+    final uri = Uri.parse(url);
+    final parameters = uri.queryParametersAll;
+    final keys = parameters.keys.toList()..sort();
+    return uri.replace(queryParameters: {
+      for (final key in keys) key: parameters[key],
+    });
   }
 
   double? _streamFrameRate(dynamic main) {

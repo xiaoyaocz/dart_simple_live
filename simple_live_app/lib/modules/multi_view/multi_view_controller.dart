@@ -270,6 +270,7 @@ class MultiViewController extends GetxController {
     final roomDetail = tile.detail.value;
     if (ref == null || roomDetail == null) return;
     if (qualityIndex < 0 || qualityIndex >= tile.qualities.length) return;
+    if (!tile.qualities[qualityIndex].isAvailable) return;
     final site = Sites.allSites[ref.siteId];
     if (site == null) return;
 
@@ -405,8 +406,14 @@ class MultiViewController extends GetxController {
         return;
       }
 
-      // Default to medium quality in multi-view to balance clarity and decode load.
-      final selectedIndex = _pickDefaultQualityIndex(qualities);
+      final source = site.liveSite;
+      final selectedIndex = source is DouyinSite && source.strictQuality
+          ? qualities.indexWhere((quality) => quality.isAvailable)
+          : _pickDefaultQualityIndex(qualities);
+      if (selectedIndex < 0) {
+        tile.errorMsg.value = '抖音暂未提供可用的独立画质线路';
+        return;
+      }
       tile.currentQualityIndex.value = selectedIndex;
 
       final playUrl = await site.liveSite.getPlayUrls(

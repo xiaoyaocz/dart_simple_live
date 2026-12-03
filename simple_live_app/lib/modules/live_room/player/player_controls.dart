@@ -13,11 +13,16 @@ import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/fullscreen_follow_panel.dart';
+import 'package:simple_live_app/modules/live_room/player/volume_step.dart';
 import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:simple_live_app/widgets/superchat_card.dart';
 import 'dart:async';
 import 'package:simple_live_core/simple_live_core.dart';
+
+// 音量滚轮步进放在独立文件里，控制器与播放器控件共用。
+export 'package:simple_live_app/modules/live_room/player/volume_step.dart'
+    show kVolumeWheelStep, volumeAfterScroll;
 
 /// 播放缓冲提示。
 ///
@@ -124,21 +129,33 @@ Widget playerControls(
           );
     return Focus(
       autofocus: true,
-      onKeyEvent: (_, event) => controller.officialEditorFocused.value
-          ? KeyEventResult.ignored : handlePlayerShortcut(
-        event,
-        onFollowKey: controller.followByDoubleQ,
-        onComposeDanmaku: controller.openDanmakuComposer,
-        onResetFollowKey: controller.resetFollowShortcut,
-        onToggleDanmaku: () => controller.showDanmakuState.toggle(),
-        onToggleFullscreen: () {
-          if (controller.fullScreenState.value) {
-            controller.exitFull();
-          } else {
-            controller.enterFullScreen();
-          }
-        },
-      ),
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape &&
+            controller.followDrawerOpen.value) {
+          controller.closeFollowDrawer();
+          FocusManager.instance.primaryFocus?.unfocus();
+          return KeyEventResult.handled;
+        }
+        return controller.officialEditorFocused.value
+            ? KeyEventResult.ignored
+            : handlePlayerShortcut(
+                event,
+                onFollowKey: controller.followByDoubleQ,
+                onComposeDanmaku: controller.openDanmakuComposer,
+                onResetFollowKey: controller.resetFollowShortcut,
+                onToggleDanmaku: () => controller.showDanmakuState.toggle(),
+                onToggleFullscreen: () {
+                  if (controller.fullScreenState.value) {
+                    controller.exitFull();
+                  } else {
+                    controller.enterFullScreen();
+                  }
+                },
+              );
+      },
+      // 控制栏区域仍然响应滚轮（与画面同一档作用域）；浮层通过
+      // ScrollWheelShield 把自己从这条命中链里摘出去，避免滚列表时连带改音量。
       child: !Platform.isAndroid && !Platform.isIOS
           ? Listener(
               behavior: HitTestBehavior.opaque,
@@ -245,13 +262,11 @@ KeyEventResult handlePlayerShortcut(
   return KeyEventResult.ignored;
 }
 
-double volumeAfterScroll(double currentVolume, double scrollDeltaY) {
-  if (scrollDeltaY == 0) return currentVolume;
-  return (currentVolume + (scrollDeltaY < 0 ? 5 : -5)).clamp(0, 100).toDouble();
-}
-
-/// Outside Video's controls/overlays so wheel input also reaches the actual
-/// video surface and letterbox margins when its controls are hidden.
+/// 只负责把“播放器表面”这一层的滚轮接进音量控制。
+///
+/// 这里是音量滚轮最宽的一处作用域：指针落在画面或黑边上时调音量。
+/// 浮层（关注抽屉、弹幕面板等）必须自带 `ScrollWheelShield`，
+/// 否则列表滚到边界时滚轮会顺着命中链掉进这里，出现“滚列表顺带改音量”。
 Widget playerVolumeScrollArea({
   required Widget child,
   required LiveRoomController controller,
@@ -697,6 +712,7 @@ Widget buildFullControls(
             ),
           ),
         ),
+        FullscreenFollowDrawerOverlay(controller: controller),
       ],
     ),
     isSmallWindow: controller.smallWindowState.value,
@@ -1077,6 +1093,8 @@ void showQualitesInfo(LiveRoomController controller) {
         var item = controller.qualites[i];
         return ListTile(
           selected: controller.currentQuality == i,
+          enabled: item.isAvailable,
+          subtitle: item.isAvailable ? null : const Text('平台未提供独立线路'),
           title: Text(
             item.quality,
             style: const TextStyle(fontSize: 14),
@@ -1180,32 +1198,7 @@ void showFollowUser(LiveRoomController controller) {
     controller.showFollowUserSheet();
     return;
   }
-
-  final isMobile = defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.iOS;
-  Utils.showSideDialog(
-    fromLeft: !isMobile,
-    useSystem: true,
-    showHeader: false,
-    borderRadius: 12,
-    surfaceAlpha: 244,
-    maskColor: Colors.black.withAlpha(48),
-    widthBuilder: (context) => computeFullscreenFollowLayout(
-      MediaQuery.sizeOf(context),
-      MediaQuery.paddingOf(context),
-      isMobile: isMobile,
-    ).panelWidth,
-    child: FullscreenFollowPanel(
-      controller: controller,
-      fromLeft: !isMobile,
-      isMobile: isMobile,
-      onClose: Utils.hideRightDialog,
-      onSelectRoom: (site, roomId) {
-        Utils.hideRightDialog();
-        controller.resetRoom(site, roomId);
-      },
-    ),
-  );
+  controller.openFollowDrawer();
 }
 
 class PlayerSuperChatCard extends StatefulWidget {
@@ -1278,10 +1271,10 @@ class PlayerSuperChatOverlay extends StatefulWidget {
 class _PlayerSuperChatOverlayState extends State<PlayerSuperChatOverlay> {
   final List<LocalDisplaySC> _displayed = [];
   final Map<LocalDisplaySC, Timer> _timers = {};
+  Set<LiveSuperChatMessage> _previousMessages = {};
   late Worker _worker;
 
   void _addSC(LiveSuperChatMessage sc, {int? customSeconds}) {
-    if (_displayed.any((e) => e.sc == sc)) return;
     int showSeconds = customSeconds ?? 15;
     final expireAt = DateTime.now().add(Duration(seconds: showSeconds));
     final localSC = LocalDisplaySC(sc, expireAt, showSeconds);
@@ -1292,7 +1285,6 @@ class _PlayerSuperChatOverlayState extends State<PlayerSuperChatOverlay> {
         _timers.remove(localSC)?.cancel();
       });
     });
-    setState(() {});
   }
 
   @override
@@ -1300,7 +1292,8 @@ class _PlayerSuperChatOverlayState extends State<PlayerSuperChatOverlay> {
     super.initState();
     // 首次进房时同步已有SC
     final now = DateTime.now().millisecondsSinceEpoch;
-    for (var sc in widget.controller.superChats) {
+    _previousMessages = widget.controller.superChats.toSet();
+    for (final sc in _previousMessages) {
       int remain = (sc.endTime.millisecondsSinceEpoch - now) ~/ 1000;
       if (remain > 0) {
         _addSC(sc, customSeconds: remain < 15 ? remain : 15);
@@ -1309,15 +1302,18 @@ class _PlayerSuperChatOverlayState extends State<PlayerSuperChatOverlay> {
     // 监听SC列表变化
     _worker =
         ever<List<LiveSuperChatMessage>>(widget.controller.superChats, (list) {
-      // 新增
-      for (var sc in list) {
-        if (!_displayed.any((e) => e.sc == sc)) {
-          _addSC(sc);
+      final current = list.toSet();
+      setState(() {
+        for (final sc in current.difference(_previousMessages)) {
+          if (sc.endTime.isAfter(DateTime.now())) _addSC(sc);
         }
-      }
-      // 移除
-      _displayed.removeWhere((e) => !list.contains(e.sc));
-      setState(() {});
+        _displayed.removeWhere((entry) {
+          if (current.contains(entry.sc)) return false;
+          _timers.remove(entry)?.cancel();
+          return true;
+        });
+        _previousMessages = current;
+      });
     });
   }
 
@@ -1339,6 +1335,7 @@ class _PlayerSuperChatOverlayState extends State<PlayerSuperChatOverlay> {
       children: [
         for (var localSC in sorted)
           Padding(
+            key: ObjectKey(localSC.sc),
             padding: const EdgeInsets.only(bottom: 12),
             child: SizedBox(
               width: 240,

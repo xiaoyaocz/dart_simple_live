@@ -9,6 +9,12 @@ class DanmakuController<T> {
   final VoidCallback pause;
   final VoidCallback resume;
   final VoidCallback clear;
+
+  /// 重新同步画布：重新登记控制器、回收视口外的残留弹幕、必要时重启绘制。
+  ///
+  /// 全屏 ↔ 窗口切换后外层布局会整块重建，房间如果还握着旧引用就会把弹幕
+  /// 送进一块不再绘制的画布。调用它即可以最小的代价把房间重新挂到当前画布。
+  final VoidCallback resync;
   final DanmakuOption Function() getOption;
   final bool Function() isRunning;
   final Iterable<DanmakuItem<T>> Function(Offset) findDanmaku;
@@ -34,6 +40,7 @@ class DanmakuController<T> {
     required this.pause,
     required this.resume,
     required this.clear,
+    required this.resync,
     required this.getOption,
     required this.isRunning,
     required this.findDanmaku,

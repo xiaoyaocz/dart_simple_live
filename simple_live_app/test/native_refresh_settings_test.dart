@@ -15,12 +15,6 @@ class _Settings extends AppSettingsController {
   void setWindowsSuperResolution(bool e) => windowsSuperResolution.value = e;
 
   @override
-  void setWindowsInterpolation(bool e) => windowsInterpolation.value = e;
-
-  @override
-  void setWindowsAudioExclusive(bool e) => windowsAudioExclusive.value = e;
-
-  @override
   void setMobileDeband(bool e) => mobileDeband.value = e;
 
   @override
@@ -54,24 +48,12 @@ void main() {
         final superRes = find.text('AI 超分增强（FSRCNNX）');
         await tester.scrollUntilVisible(superRes, 120);
         expect(superRes, findsOneWidget);
-        expect(find.text('动态画面平滑（补帧）'), findsOneWidget);
-        expect(find.text('WASAPI 音频独占'), findsOneWidget);
+        expect(find.text('动态画面平滑（补帧）'), findsNothing);
+        expect(find.text('WASAPI 音频独占'), findsNothing);
 
         await tester.tap(superRes);
         await tester.pump();
         expect(settings.windowsSuperResolution.value, isFalse);
-
-        final interp = find.text('动态画面平滑（补帧）');
-        await tester.scrollUntilVisible(interp, 120);
-        await tester.tap(interp);
-        await tester.pump();
-        expect(settings.windowsInterpolation.value, isTrue);
-
-        final exclusive = find.text('WASAPI 音频独占');
-        await tester.scrollUntilVisible(exclusive, 120);
-        await tester.tap(exclusive);
-        await tester.pump();
-        expect(settings.windowsAudioExclusive.value, isTrue);
       }
     } finally {
       Get.reset();
@@ -91,7 +73,7 @@ void main() {
       expect(deband, findsOneWidget);
       await tester.tap(deband);
       await tester.pump();
-      expect(settings.mobileDeband.value, isFalse);
+      expect(settings.mobileDeband.value, isTrue);
 
       final smooth = find.text('高刷动态画面平滑（补帧）');
       await tester.scrollUntilVisible(smooth, 120);

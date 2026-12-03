@@ -137,7 +137,7 @@ class LogFileWriter {
   })  : _directoryOverride = directory,
         _now = now ?? DateTime.now {
     fileName = _nextFileName();
-    _ready = initFile();
+    _ready = initFile().onError<FileSystemException>((_, __) {});
   }
 
   final Directory? _directoryOverride;
@@ -180,10 +180,21 @@ class LogFileWriter {
     if (_closed) return;
     final logFile = File("${logDir.path}/$fileName");
     _currentBytes = await logFile.exists() ? await logFile.length() : 0;
-    fileWriter = logFile.openWrite(mode: FileMode.append);
+    fileWriter = _openSink(logFile);
     if (writeSystemMetadata) {
       unawaited(writeSystemInfo());
     }
+  }
+
+  IOSink _openSink(File file) {
+    final sink = file.openWrite(mode: FileMode.append);
+    // IOSink reports asynchronous failures through done even when no flush is
+    // pending. Detach only the failed sink, since rotation may have replaced it.
+    unawaited(sink.done.then<void>((_) {},
+        onError: (Object _, StackTrace __) {
+      if (identical(fileWriter, sink)) fileWriter = null;
+    }));
+    return sink;
   }
 
   Future<void> _pruneOldFiles({int reserveSlots = 0}) async {
@@ -266,14 +277,18 @@ class LogFileWriter {
     final oldSink = fileWriter;
     fileName = _nextFileName();
     final nextFile = File("${logDir.path}/$fileName");
-    fileWriter = nextFile.openWrite(mode: FileMode.append);
+    fileWriter = _openSink(nextFile);
     _currentBytes = 0;
     _pendingIo = _pendingIo.then((_) async {
       try {
         await oldSink?.flush();
         await oldSink?.close();
       } catch (_) {}
-      await _pruneOldFiles(reserveSlots: 1);
+      try {
+        await _pruneOldFiles(reserveSlots: 1);
+      } on FileSystemException {
+        // Storage may become unavailable after the writer was opened.
+      }
     });
   }
 
@@ -281,7 +296,11 @@ class LogFileWriter {
     await _ready;
     _flushRepeatSummary();
     await _pendingIo;
-    await fileWriter?.flush();
+    try {
+      await fileWriter?.flush();
+    } on FileSystemException {
+      // The failed sink is detached by its done handler.
+    }
   }
 
   Future close() async {
@@ -295,7 +314,9 @@ class LogFileWriter {
     try {
       await sink?.flush();
     } catch (_) {}
-    await sink?.close();
+    try {
+      await sink?.close();
+    } catch (_) {}
   }
 
   Future<void> writeSystemInfo() async {

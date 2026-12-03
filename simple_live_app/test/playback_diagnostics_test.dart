@@ -64,4 +64,36 @@ void main() {
     expect(guard.add(s(0), const Duration(seconds: 25)), isFalse);
     expect(guard.add(s(1), const Duration(seconds: 30)), isFalse);
   });
+  test(
+      'passive-only mode skips synchronous mpv queries until detailed sampling is opened',
+      () async {
+    var reads = 0;
+    double? passiveCache = 3.25;
+    final monitor = PlaybackDiagnostics(
+      read: (key) async {
+        reads++;
+        return key == 'hwdec-current' ? 'mediacodec' : '60';
+      },
+      readPassiveCacheSeconds: () => passiveCache,
+      passiveOnlyByDefault: true,
+    );
+    await monitor.sample();
+    expect(reads, 0);
+    expect(monitor.snapshot.value.cacheSeconds, 3.25);
+    expect(monitor.snapshot.value.sourceFps, isNull);
+    expect(monitor.snapshot.value.hardwareDecoder, isEmpty);
+
+    monitor.setDetailedSampling(true);
+    await monitor.sample();
+    expect(reads, greaterThanOrEqualTo(6));
+    expect(monitor.snapshot.value.hardwareDecoder, 'mediacodec');
+
+    final readsAfterClose = reads;
+    monitor.setDetailedSampling(false);
+    passiveCache = 4.5;
+    await monitor.sample();
+    expect(reads, readsAfterClose);
+    expect(monitor.snapshot.value.cacheSeconds, 4.5);
+    monitor.dispose();
+  });
 }

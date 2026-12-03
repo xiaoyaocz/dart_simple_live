@@ -20,6 +20,7 @@ class _Player implements Player {
   @override
   final _Streams stream = _Streams();
   int opens = 0;
+  int failingOpens = 0;
   int jumps = 0;
   int disposes = 0;
   Completer<void>? opening;
@@ -28,6 +29,7 @@ class _Player implements Player {
   @override
   Future<void> open(Playable playable, {bool play = true}) async {
     opens++;
+    if (opens <= failingOpens) throw StateError('open failed');
     await opening?.future;
   }
 
@@ -136,6 +138,8 @@ class _Bili extends BiliBiliSite {
 }
 
 class _Douyin extends DouyinSite {
+  _Douyin({super.strictQuality});
+
   int refreshes = 0;
   Future<LiveRoomDetail>? pending;
   @override
@@ -410,6 +414,50 @@ void main() {
     expect(room.currentQualityInfo.value, '原画（实播蓝光）');
     expect(room.qualites[room.currentQuality].quality, '原画');
   });
+  testWidgets('Windows 抖音默认最高可用档，手选后线路和角标一致', (tester) async {
+    final room = stalledDouyin(_Douyin(strictQuality: true), [
+      'https://old/live.flv',
+    ]);
+    room.detail.value = _liveDetail(data: [
+      LivePlayQuality(quality: '原画', data: <String>[], isAvailable: false),
+      LivePlayQuality(quality: '蓝光', data: ['https://test/uhd.flv']),
+      LivePlayQuality(quality: '超清', data: ['https://test/hd.flv']),
+    ]);
+    room.getPlayQualites(0);
+    await tester.pump();
+    expect(room.currentQuality, 1);
+    expect(room.currentQualityInfo.value, '蓝光');
+    expect(room.playUrls, ['https://test/uhd.flv']);
+
+    room.selectManualQuality(0);
+    await tester.pump();
+    expect(room.currentQuality, 1);
+    expect(room.fake.opens, 1);
+
+    room.selectManualQuality(2);
+    await tester.pump();
+    expect(room.currentQuality, 2);
+    expect(room.currentQualityInfo.value, '超清');
+    expect(room.playUrls, ['https://test/hd.flv']);
+    expect(room.fake.opens, 2);
+  });
+
+  testWidgets('Windows 抖音原画主线路打开失败后重试原画备用线路', (tester) async {
+    final room = stalledDouyin(_Douyin(strictQuality: true), [
+      'https://first/original.flv',
+      'https://backup/original.flv',
+    ]);
+    room.fake.failingOpens = 1;
+    room.selectManualQuality(0);
+    await tester.pump();
+    expect(room.fake.opens, 1);
+    await tester.pump(const Duration(seconds: 3));
+    expect(room.fake.opens, 2);
+    expect(room.currentLineIndex, 1);
+    expect(room.currentQuality, 0);
+    expect(room.currentQualityInfo.value, '原画');
+  });
+
   testWidgets('抖音原画和蓝光共用线路时，角标随手选档位更新', (tester) async {
     final room = stalledDouyin(_Douyin(), ['https://shared/live.flv']);
     room.qualites.assignAll([
@@ -660,6 +708,28 @@ void main() {
     expect(room.fake.opens, 1);
     expect(room.currentLineIndex, 1);
   });
+  testWidgets('缓冲标志未清除但仍在播放时不切换线路', (tester) async {
+    final room = stalledDouyin(_Douyin(), [
+      'https://first/live.flv',
+      'https://next/live.flv',
+    ]);
+    for (var i = 1; i <= 3; i++) {
+      final position = Duration(seconds: i * 3);
+      room.fake.state =
+          PlayerState(playing: true, buffering: true, position: position);
+      room.mediaBuffering(true);
+      room.fake.state = PlayerState(
+        playing: true,
+        buffering: true,
+        position: position + const Duration(milliseconds: 500),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      room.mediaBuffering(false);
+    }
+    expect(room.currentLineIndex, 0);
+    expect(room.fake.opens, 0);
+  });
+
   testWidgets('B站原画真彩反复短卡时切到现有备用线路并保留画质', (tester) async {
     final site = _Bili();
     final room = _Room(

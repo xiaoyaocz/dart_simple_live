@@ -23,8 +23,15 @@ class PlaybackSnapshot {
 /// Six read-only mpv queries/second, never per-frame Dart callbacks.
 class PlaybackDiagnostics with WidgetsBindingObserver {
   final Future<String> Function(String) read;
+  final double? Function()? readPassiveCacheSeconds;
+  final bool passiveOnlyByDefault;
   final void Function(PlaybackSnapshot)? onSample;
-  PlaybackDiagnostics({required this.read, this.onSample});
+  PlaybackDiagnostics({
+    required this.read,
+    this.readPassiveCacheSeconds,
+    this.passiveOnlyByDefault = false,
+    this.onSample,
+  });
   final snapshot = const PlaybackSnapshot().obs;
   final _clock = Stopwatch()..start();
   Timer? _timer;
@@ -32,8 +39,18 @@ class PlaybackDiagnostics with WidgetsBindingObserver {
       _busy = false,
       _playing = false,
       _foreground = true,
-      _observing = false;
+      _observing = false,
+      _detailedSampling = false;
   int _generation = 0;
+
+  void setDetailedSampling(bool enabled) {
+    if (_closed || _detailedSampling == enabled) return;
+    _detailedSampling = enabled;
+    ++_generation;
+    if (enabled && _playing && _foreground) {
+      unawaited(sample());
+    }
+  }
 
   void setPlaying(bool playing) {
     if (_closed) return;
@@ -59,6 +76,16 @@ class PlaybackDiagnostics with WidgetsBindingObserver {
     _busy = true;
     final generation = _generation;
     try {
+      if (passiveOnlyByDefault && !_detailedSampling) {
+        final value = PlaybackSnapshot(
+          elapsed: _clock.elapsed,
+          cacheSeconds: readPassiveCacheSeconds?.call(),
+        );
+        if (_closed || !_foreground || generation != _generation) return;
+        snapshot.value = value;
+        onSample?.call(value);
+        return;
+      }
       final values = await Future.wait([
         'container-fps',
         'estimated-vf-fps',

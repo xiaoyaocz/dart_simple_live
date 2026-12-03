@@ -34,9 +34,13 @@ List<FollowUser> sortFollowCategoryMembers(
 }
 
 /// 按当前已开播人数降序排列分类；"其他"固定置底，同人数沿用上一轮顺序。
+///
+/// 传入 [liveCounts] 时直接使用快照计数，避免在响应式作用域里逐个读取
+/// `liveStatus`，否则任意一个主播状态变化都会让整棵列表重排重绘。
 List<MapEntry<String, List<FollowUser>>> sortFollowCategoryGroups(
   Map<String, List<FollowUser>> groups, {
   List<String>? previousOrder,
+  Map<String, int>? liveCounts,
 }) {
   final entries = groups.entries.toList();
   final orderBase = previousOrder ?? const <String>[];
@@ -47,15 +51,17 @@ List<MapEntry<String, List<FollowUser>>> sortFollowCategoryGroups(
     for (var i = 0; i < entries.length; i++)
       entries[i].key: priorRanks[entries[i].key] ?? orderBase.length + i,
   };
-  final liveCounts = {
-    for (final entry in entries)
-      entry.key: entry.value.where((item) => item.liveStatus.value == 2).length,
-  };
+  final counts = liveCounts ??
+      {
+        for (final entry in entries)
+          entry.key:
+              entry.value.where((item) => item.liveStatus.value == 2).length,
+      };
   entries.sort((a, b) {
     if (a.key == b.key) return 0;
     if (a.key == '其他') return 1;
     if (b.key == '其他') return -1;
-    final difference = liveCounts[b.key]!.compareTo(liveCounts[a.key]!);
+    final difference = (counts[b.key] ?? 0).compareTo(counts[a.key] ?? 0);
     return difference != 0
         ? difference
         : order[a.key]!.compareTo(order[b.key]!);

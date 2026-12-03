@@ -1,5 +1,5 @@
 name: simple_live_app
-version: 2.0.25+24025
+version: 2.0.25+28082
 publish_to: none
 description: "Simple Live APP"
 environment:
@@ -88,6 +88,10 @@ dev_dependencies:
 dependency_overrides:
   flutter_inappwebview_windows:
     path: packages/flutter_inappwebview_windows
+  media_kit:
+    path: packages/media_kit
+  media_kit_video:
+    path: packages/media_kit_video
 
 flutter_launcher_icons:
   android: true

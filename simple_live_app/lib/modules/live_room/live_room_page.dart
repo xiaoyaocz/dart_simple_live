@@ -4,6 +4,7 @@ import 'package:simple_live_app/modules/live_room/api_danmaku_panel.dart';
 
 import 'package:floating/floating.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:lottie/lottie.dart';
@@ -16,6 +17,7 @@ import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controls.dart';
+import 'package:simple_live_app/modules/live_room/player/video_filter_quality.dart';
 import 'package:simple_live_app/modules/live_room/quick_live_room_sort.dart';
 import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/follow_service.dart';
@@ -104,6 +106,10 @@ class LiveRoomPage extends StatelessWidget {
           return PopScope(
             canPop: !fullScreen,
             onPopInvokedWithResult: (didPop, result) {
+              if (!didPop && controller.followDrawerOpen.value) {
+                controller.closeFollowDrawer();
+                return;
+              }
               if (!didPop && fullScreen) controller.exitFull();
             },
             child: buildPageUI(fullScreen: fullScreen),
@@ -113,6 +119,10 @@ class LiveRoomPage extends StatelessWidget {
           return PopScope(
             canPop: false,
             onPopInvokedWithResult: (e, r) {
+              if (controller.followDrawerOpen.value) {
+                controller.closeFollowDrawer();
+                return;
+              }
               controller.exitFull();
             },
             child: Scaffold(
@@ -130,22 +140,32 @@ class LiveRoomPage extends StatelessWidget {
           autofocus: true,
           // Page focus remains active after using the header/chat. The video
           // controls are not always the primary focus owner after a rebuild.
-          onKeyEvent: (_, event) => controller.officialEditorFocused.value
-              ? KeyEventResult.ignored : handlePlayerShortcut(
-            event,
-            onRefresh: controller.refreshRoom,
-            onComposeDanmaku: controller.openDanmakuComposer,
-            onFollowKey: controller.followByDoubleQ,
-            onResetFollowKey: controller.resetFollowShortcut,
-            onToggleDanmaku: () => controller.showDanmakuState.toggle(),
-            onToggleFullscreen: () {
-              if (controller.fullScreenState.value) {
-                controller.exitFull();
-              } else {
-                controller.enterFullScreen();
-              }
-            },
-          ),
+          onKeyEvent: (_, event) {
+            if (event is KeyDownEvent &&
+                event.logicalKey == LogicalKeyboardKey.escape &&
+                controller.followDrawerOpen.value) {
+              controller.closeFollowDrawer();
+              FocusManager.instance.primaryFocus?.unfocus();
+              return KeyEventResult.handled;
+            }
+            return controller.officialEditorFocused.value
+                ? KeyEventResult.ignored
+                : handlePlayerShortcut(
+                    event,
+                    onRefresh: controller.refreshRoom,
+                    onComposeDanmaku: controller.openDanmakuComposer,
+                    onFollowKey: controller.followByDoubleQ,
+                    onResetFollowKey: controller.resetFollowShortcut,
+                    onToggleDanmaku: () => controller.showDanmakuState.toggle(),
+                    onToggleFullscreen: () {
+                      if (controller.fullScreenState.value) {
+                        controller.exitFull();
+                      } else {
+                        controller.enterFullScreen();
+                      }
+                    },
+                  );
+          },
           child: page,
         );
         return Platform.isWindows
@@ -284,7 +304,8 @@ class LiveRoomPage extends StatelessWidget {
           },
           aspectRatio: aspectRatio,
           fit: boxFit,
-          filterQuality: FilterQuality.medium,
+          // 移动端外部纹理不能用 mipmap 采样，否则 Impeller 会整屏花屏。
+          filterQuality: videoTextureFilterQuality(),
           // 自己实现
           wakelock: false,
         );

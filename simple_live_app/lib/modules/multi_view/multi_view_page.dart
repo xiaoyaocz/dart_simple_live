@@ -377,7 +377,9 @@ class _MultiViewPageState extends State<MultiViewPage> {
               Video(
                 controller: tile.videoController!,
                 controls: NoVideoControls,
-                filterQuality: FilterQuality.medium,
+                // 小窗拼屏沿用 2.0.25 之前的双线性采样：移动端外部纹理走
+                // mipmap 采样会整屏花屏，多屏同开时风险更高。
+                filterQuality: FilterQuality.low,
                 wakelock: false,
               ),
             if (tile.loading.value)
@@ -571,6 +573,8 @@ class _MultiViewPageState extends State<MultiViewPage> {
             final selected = i == tile.currentQualityIndex.value;
             return ListTile(
               title: Text(q.quality),
+              enabled: q.isAvailable,
+              subtitle: q.isAvailable ? null : const Text('平台未提供独立线路'),
               trailing: selected ? const Icon(Icons.check) : null,
               onTap: () {
                 Get.back();

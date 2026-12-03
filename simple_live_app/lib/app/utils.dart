@@ -201,6 +201,7 @@ class Utils {
     Color? maskColor,
     double borderRadius = 4,
     int? surfaceAlpha,
+    bool frostedGlass = false,
   }) {
     SmartDialog.show(
       alignment: fromLeft ? Alignment.topLeft : Alignment.topRight,
@@ -213,13 +214,13 @@ class Utils {
             parent: controller.view,
             curve: Curves.easeOutCubic,
           )),
-          child: child,
+          child: RepaintBoundary(child: child),
         );
       },
       useSystem: useSystem,
       maskColor: maskColor ?? Colors.transparent,
       onDismiss: onDismiss,
-      animationTime: const Duration(milliseconds: 200),
+      animationTime: const Duration(milliseconds: 180),
       builder: (context) {
         final mediaPadding = MediaQuery.paddingOf(context);
         final edgeInset = fromLeft ? mediaPadding.left : mediaPadding.right;
@@ -232,64 +233,166 @@ class Utils {
         final cardSurface = surfaceAlpha != null
             ? theme.cardColor.withAlpha(surfaceAlpha)
             : theme.cardColor;
-        return Container(
-          width: contentWidth + edgeInset,
-          padding: EdgeInsets.only(
-            left: fromLeft ? edgeInset : 0,
-            right: fromLeft ? 0 : edgeInset,
-          ),
-          decoration: BoxDecoration(
-            color: cardSurface,
-            border: fromLeft
-                ? Border(right: borderSide)
-                : Border(left: borderSide),
-            borderRadius: BorderRadius.only(
-              topLeft: fromLeft ? Radius.zero : Radius.circular(borderRadius),
-              bottomLeft:
-                  fromLeft ? Radius.zero : Radius.circular(borderRadius),
-              topRight: fromLeft ? Radius.circular(borderRadius) : Radius.zero,
-              bottomRight:
-                  fromLeft ? Radius.circular(borderRadius) : Radius.zero,
+        final panelRadius = BorderRadius.only(
+          topLeft: fromLeft ? Radius.zero : Radius.circular(borderRadius),
+          bottomLeft: fromLeft ? Radius.zero : Radius.circular(borderRadius),
+          topRight: fromLeft ? Radius.circular(borderRadius) : Radius.zero,
+          bottomRight: fromLeft ? Radius.circular(borderRadius) : Radius.zero,
+        );
+        final dialogContent = Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
+            left: false,
+            right: false,
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              removeBottom: true,
+              removeLeft: true,
+              removeRight: true,
+              child: showHeader
+                  ? Column(
+                      children: [
+                        ListTile(
+                          visualDensity: VisualDensity.compact,
+                          contentPadding: EdgeInsets.zero,
+                          leading: IconButton(
+                            onPressed: () {
+                              SmartDialog.dismiss(status: SmartStatus.allCustom);
+                            },
+                            icon: const Icon(Icons.arrow_back),
+                          ),
+                          title: Text(
+                            title ?? '',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                        ),
+                        Divider(
+                          height: 1,
+                          color: Colors.grey.withAlpha(25),
+                        ),
+                        Expanded(child: child),
+                      ],
+                    )
+                  : child,
             ),
           ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: SafeArea(
-              left: false,
-              right: false,
-              child: MediaQuery.removePadding(
-                context: context,
-                removeTop: true,
-                removeBottom: true,
-                removeLeft: true,
-                removeRight: true,
-                child: showHeader
-                    ? Column(
-                        children: [
-                          ListTile(
-                            visualDensity: VisualDensity.compact,
-                            contentPadding: EdgeInsets.zero,
-                            leading: IconButton(
-                              onPressed: () {
-                                SmartDialog.dismiss(status: SmartStatus.allCustom);
-                              },
-                              icon: const Icon(Icons.arrow_back),
-                            ),
-                            title: Text(
-                              title ?? '',
-                              style: theme.textTheme.titleMedium,
-                            ),
-                          ),
-                          Divider(
-                            height: 1,
-                            color: Colors.grey.withAlpha(25),
-                          ),
-                          Expanded(child: child),
-                        ],
-                      )
-                    : child,
+        );
+        if (!frostedGlass) {
+          return Container(
+            width: contentWidth + edgeInset,
+            padding: EdgeInsets.only(
+              left: fromLeft ? edgeInset : 0,
+              right: fromLeft ? 0 : edgeInset,
+            ),
+            decoration: BoxDecoration(
+              color: cardSurface,
+              border: fromLeft
+                  ? Border(right: borderSide)
+                  : Border(left: borderSide),
+              borderRadius: panelRadius,
+            ),
+            child: dialogContent,
+          );
+        }
+        final isDark = theme.brightness == Brightness.dark;
+        final edgeShadow = IgnorePointer(
+          child: SizedBox(
+            width: 18,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: fromLeft
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  end: fromLeft
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  colors: [
+                    Colors.black.withAlpha(isDark ? 68 : 26),
+                    Colors.transparent,
+                  ],
+                ),
               ),
             ),
+          ),
+        );
+        final glassPanel = ClipRRect(
+          borderRadius: panelRadius,
+          child: SizedBox(
+            width: contentWidth + edgeInset,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: fromLeft
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  end: fromLeft
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  colors: isDark
+                      ? const [
+                          Color.fromARGB(166, 15, 20, 29),
+                          Color.fromARGB(202, 10, 14, 22),
+                        ]
+                      : const [
+                          Color.fromARGB(206, 248, 250, 254),
+                          Color.fromARGB(228, 240, 244, 250),
+                        ],
+                ),
+                borderRadius: panelRadius,
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: isDark
+                        ? [
+                            Colors.white.withAlpha(18),
+                            Colors.transparent,
+                            Colors.white.withAlpha(6),
+                          ]
+                        : [
+                            Colors.white.withAlpha(90),
+                            Colors.transparent,
+                            Colors.white.withAlpha(30),
+                          ],
+                    stops: const [0.0, 0.36, 1.0],
+                  ),
+                  borderRadius: panelRadius,
+                ),
+                child: DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: isDark
+                          ? Colors.white.withAlpha(46)
+                          : Colors.white.withAlpha(170),
+                      width: 0.9,
+                    ),
+                    borderRadius: panelRadius,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: fromLeft ? edgeInset : 0,
+                      right: fromLeft ? 0 : edgeInset,
+                    ),
+                    child: dialogContent,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        return SizedBox(
+          height: MediaQuery.sizeOf(context).height,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: fromLeft
+                ? [glassPanel, edgeShadow]
+                : [edgeShadow, glassPanel],
           ),
         );
       },

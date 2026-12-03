@@ -30,7 +30,7 @@ class WindowsShaderAssets {
       'shaders',
       _fsrcnnxFileName,
     );
-    if (File(bundledPath).existsSync()) {
+    if (await File(bundledPath).exists()) {
       return bundledPath;
     }
 
@@ -42,7 +42,7 @@ class WindowsShaderAssets {
       );
       final supportDir = await getApplicationSupportDirectory();
       final outFile = File(path.join(supportDir.path, 'shaders', _fsrcnnxFileName));
-      if (!outFile.existsSync() || outFile.lengthSync() != bytes.length) {
+      if (!await outFile.exists() || await outFile.length() != bytes.length) {
         await outFile.parent.create(recursive: true);
         await outFile.writeAsBytes(bytes, flush: true);
       }

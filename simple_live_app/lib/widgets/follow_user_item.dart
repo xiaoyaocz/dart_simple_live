@@ -6,6 +6,7 @@ import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
+import 'package:simple_live_app/widgets/async_cached_network_image_provider.dart';
 import 'package:simple_live_app/widgets/net_image.dart';
 import 'package:simple_live_app/widgets/room_entry_warmup.dart';
 import 'dart:ui' as ui;
@@ -18,6 +19,9 @@ class FollowUserItemCompactStyle {
   final EdgeInsetsGeometry padding;
   final double borderRadius;
   final bool showStatusText;
+  final double avatarSpacing;
+  final bool outlined;
+  final bool glassSurface;
 
   const FollowUserItemCompactStyle({
     required this.avatarSize,
@@ -27,7 +31,28 @@ class FollowUserItemCompactStyle {
     this.padding = const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
     this.borderRadius = 10,
     this.showStatusText = true,
+    this.avatarSpacing = 10.0,
+    this.outlined = false,
+    this.glassSurface = false,
   });
+
+  FollowUserItemCompactStyle copyWith({
+    bool? showStatusText,
+    bool? glassSurface,
+  }) {
+    return FollowUserItemCompactStyle(
+      avatarSize: avatarSize,
+      titleFontSize: titleFontSize,
+      metaFontSize: metaFontSize,
+      siteLogoSize: siteLogoSize,
+      padding: padding,
+      borderRadius: borderRadius,
+      showStatusText: showStatusText ?? this.showStatusText,
+      avatarSpacing: avatarSpacing,
+      outlined: outlined,
+      glassSurface: glassSurface ?? this.glassSurface,
+    );
+  }
 }
 
 class FollowUserItem extends StatelessWidget {
@@ -60,6 +85,9 @@ class FollowUserItem extends StatelessWidget {
         width: 48,
         height: 48,
         borderRadius: 24,
+        resizeToWidth: true,
+        cacheWidth: kFollowAvatarCacheWidth,
+        asyncDiskCache: true,
       ),
       title: Text.rich(
         TextSpan(
@@ -138,6 +166,8 @@ class FollowUserItem extends StatelessWidget {
                 style: const TextStyle(
                   fontSize: 12,
                   color: Colors.grey,
+                  // 与浮层紧凑卡片保持一致：时间文本字宽固定，避免跳字晃动。
+                  fontFeatures: [ui.FontFeature.tabularFigures()],
                 ),
               ),
             ),
@@ -169,45 +199,102 @@ class FollowUserItem extends StatelessWidget {
   ) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final radius = BorderRadius.circular(style.borderRadius);
 
-    final card = Material(
-      color: playing
-          ? colorScheme.primary.withAlpha(24)
-          : colorScheme.surfaceContainerHighest.withAlpha(70),
-      shape: RoundedRectangleBorder(
+    final dotSize = style.avatarSize >= 42 ? 7.5 : 6.5;
+    final cardColor = style.glassSurface
+        ? (playing
+            ? colorScheme.primary.withAlpha(isDark ? 76 : 42)
+            : (isDark
+                ? const Color.fromARGB(120, 26, 33, 46)
+                : Colors.white.withAlpha(165)))
+        : (playing
+            ? colorScheme.primary.withAlpha(30)
+            : (style.outlined
+                ? colorScheme.surfaceContainerHighest.withAlpha(70)
+                : colorScheme.surfaceContainerHighest.withAlpha(34)));
+    final cardBorder = style.glassSurface
+        ? Border.all(
+            color: playing
+                ? colorScheme.primary.withAlpha(isDark ? 195 : 150)
+                : (isDark
+                    ? Colors.white.withAlpha(24)
+                    : Colors.black.withAlpha(18)),
+            width: playing ? 1.1 : 0.6,
+          )
+        : (playing
+            ? Border.all(
+                color: colorScheme.primary.withAlpha(115),
+                width: 1.0,
+              )
+            : (style.outlined
+                ? Border.all(
+                    color: theme.dividerColor.withAlpha(28),
+                    width: 0.8,
+                  )
+                : null));
+    final titleColor = style.glassSurface
+        ? (isDark ? Colors.white.withAlpha(248) : const Color(0xFF111827))
+        : null;
+    final metaColor = style.glassSurface
+        ? (isDark ? Colors.white.withAlpha(196) : Colors.black.withAlpha(160))
+        : Colors.grey;
+    final hoverColor = style.glassSurface
+        ? (isDark ? Colors.white.withAlpha(28) : Colors.white.withAlpha(215))
+        : colorScheme.onSurface.withAlpha(16);
+
+    final avatar = NetImage(
+      item.face,
+      width: style.avatarSize,
+      height: style.avatarSize,
+      borderRadius: style.avatarSize / 2,
+      resizeToWidth: true,
+      cacheWidth: kFollowAvatarCacheWidth,
+      asyncDiskCache: true,
+    );
+
+    final card = Ink(
+      decoration: BoxDecoration(
+        color: cardColor,
         borderRadius: radius,
-        side: BorderSide(
-          color: playing
-              ? colorScheme.primary.withAlpha(90)
-              : theme.dividerColor.withAlpha(28),
-          width: 0.8,
-        ),
+        border: cardBorder,
       ),
-      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         onLongPress: onLongPress,
+        hoverColor: hoverColor,
         borderRadius: radius,
         child: Padding(
           padding: style.padding,
           child: Row(
             children: [
-              NetImage(
-                item.face,
-                width: style.avatarSize,
-                height: style.avatarSize,
-                borderRadius: style.avatarSize / 2,
-              ),
-              SizedBox(width: style.avatarSize >= 36 ? 10 : 8),
+              if (style.glassSurface)
+                Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: Colors.white.withAlpha(isDark ? 36 : 140),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: avatar,
+                )
+              else
+                avatar,
+              SizedBox(width: style.avatarSpacing),
               Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Obx(() {
-                      final status = item.liveStatus.value;
-                      return Row(
+                child: Obx(() {
+                  final status = item.liveStatus.value;
+                  final liveDurationText =
+                      status == 2 && item.liveStartTime != null
+                          ? formatLiveDuration(item.liveStartTime)
+                          : '';
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
                           Flexible(
                             child: Text(
@@ -216,15 +303,18 @@ class FollowUserItem extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: style.titleFontSize,
-                                fontWeight: FontWeight.w500,
+                                fontWeight: style.glassSurface
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: titleColor,
                               ),
                             ),
                           ),
                           if (status != 0) ...[
                             const SizedBox(width: 6),
                             Container(
-                              width: 7,
-                              height: 7,
+                              width: dotSize,
+                              height: dotSize,
                               decoration: BoxDecoration(
                                 color: status == 2 ? Colors.green : Colors.grey,
                                 borderRadius: AppStyle.radius12,
@@ -236,27 +326,30 @@ class FollowUserItem extends StatelessWidget {
                                 getStatus(status),
                                 style: TextStyle(
                                   fontSize: style.metaFontSize,
-                                  color: status == 2 ? null : Colors.grey,
+                                  color: style.glassSurface
+                                      ? (status == 2
+                                          ? (isDark
+                                              ? Colors.white.withAlpha(220)
+                                              : const Color(0xFF111827))
+                                          : (isDark
+                                              ? Colors.white.withAlpha(150)
+                                              : Colors.grey))
+                                      : (status == 2 ? null : Colors.grey),
                                 ),
                               ),
                             ],
                           ],
                         ],
-                      );
-                    }),
-                    const SizedBox(height: 2),
-                    Obx(() {
-                      final status = item.liveStatus.value;
-                      final liveDurationText =
-                          status == 2 && item.liveStartTime != null
-                              ? formatLiveDuration(item.liveStartTime)
-                              : '';
-                      return Row(
+                      ),
+                      SizedBox(height: style.avatarSize >= 42 ? 4 : 2),
+                      Row(
                         children: [
                           Image.asset(
                             site.logo,
                             width: style.siteLogoSize,
                             height: style.siteLogoSize,
+                            cacheWidth: 48,
+                            gaplessPlayback: true,
                           ),
                           const SizedBox(width: 4),
                           Expanded(
@@ -265,7 +358,7 @@ class FollowUserItem extends StatelessWidget {
                                 text: site.name,
                                 style: TextStyle(
                                   fontSize: style.metaFontSize,
-                                  color: Colors.grey,
+                                  color: metaColor,
                                 ),
                                 children: [
                                   if (playing)
@@ -282,7 +375,12 @@ class FollowUserItem extends StatelessWidget {
                                       text: ' 开播了$liveDurationText',
                                       style: TextStyle(
                                         fontSize: style.metaFontSize,
-                                        color: Colors.grey,
+                                        color: metaColor,
+                                        // 等宽数字：分钟数跳动时字宽不变，
+                                        // 末尾的时间文本不会一格格往右蹭。
+                                        fontFeatures: const [
+                                          ui.FontFeature.tabularFigures(),
+                                        ],
                                       ),
                                     ),
                                 ],
@@ -292,16 +390,16 @@ class FollowUserItem extends StatelessWidget {
                             ),
                           ),
                         ],
-                      );
-                    }),
-                  ],
-                ),
+                      ),
+                    ],
+                  );
+                }),
               ),
               if (playing) ...[
                 const SizedBox(width: 4),
                 Icon(
                   Icons.play_arrow_rounded,
-                  size: 16,
+                  size: style.avatarSize >= 42 ? 18 : 16,
                   color: colorScheme.primary,
                 ),
               ],

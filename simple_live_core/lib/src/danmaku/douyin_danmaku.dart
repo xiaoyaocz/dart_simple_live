@@ -2,6 +2,7 @@ import 'dart:async';
 import 'emoticon_parser.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'package:protobuf/protobuf.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/web_socket_util.dart';
 import 'package:simple_live_core/src/scripts/douyin_sign.dart';
@@ -129,26 +130,36 @@ class DouyinDanmaku implements LiveDanmaku {
     webScoketUtils?.sendMessage(obj.writeToBuffer());
   }
 
-  void decodeMessage(args) {
-    // CoreLog.i(args.toString());
-
-    var wssPackage = PushFrame.fromBuffer(args);
-
-    var logId = wssPackage.logId;
-    var decompressed = gzip.decode(wssPackage.payload);
-    var payloadPackage = Response.fromBuffer(decompressed);
+  void decodeMessage(Object? data) {
+    if (data is! List<int> || data.isEmpty) return;
+    final PushFrame frame;
+    final Response payloadPackage;
+    try {
+      frame = PushFrame.fromBuffer(data);
+      if (frame.payload.isEmpty) return;
+      payloadPackage = Response.fromBuffer(gzip.decode(frame.payload));
+    } on FormatException {
+      CoreLog.w('忽略损坏的抖音弹幕压缩包');
+      return;
+    } on InvalidProtocolBufferException {
+      CoreLog.w('忽略损坏的抖音弹幕帧');
+      return;
+    }
     if (payloadPackage.needAck) {
-      sendAck(logId, payloadPackage.internalExt);
-      //return;
+      sendAck(frame.logId, payloadPackage.internalExt);
     }
     for (var msg in payloadPackage.messagesList) {
-      if (msg.method == 'WebcastChatMessage') {
-        unPackWebcastChatMessage(msg.payload);
-      } else if (msg.method == 'WebcastEmojiChatMessage') {
-        final emoji = EmoticonParser.douyinEmoji(msg.payload);
-        if (emoji != null) onMessage?.call(emoji);
-      } else if (msg.method == 'WebcastRoomUserSeqMessage') {
-        unPackWebcastRoomUserSeqMessage(msg.payload);
+      try {
+        if (msg.method == 'WebcastChatMessage') {
+          unPackWebcastChatMessage(msg.payload);
+        } else if (msg.method == 'WebcastEmojiChatMessage') {
+          final emoji = EmoticonParser.douyinEmoji(msg.payload);
+          if (emoji != null) onMessage?.call(emoji);
+        } else if (msg.method == 'WebcastRoomUserSeqMessage') {
+          unPackWebcastRoomUserSeqMessage(msg.payload);
+        }
+      } on InvalidProtocolBufferException {
+        CoreLog.w('忽略损坏的抖音单条弹幕消息');
       }
     }
   }

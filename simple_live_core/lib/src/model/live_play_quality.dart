@@ -8,6 +8,7 @@ class LivePlayQuality {
   final dynamic data;
 
   final int sort;
+  final bool isAvailable;
 
   /// Platform-advertised FPS, not measured presentation FPS. Null means unknown.
   final double? frameRate;
@@ -16,6 +17,7 @@ class LivePlayQuality {
     required this.quality,
     required this.data,
     this.sort = 0,
+    this.isAvailable = true,
     this.frameRate,
   });
 

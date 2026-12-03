@@ -91,4 +91,20 @@ void main() {
     expect(AppSettingsController.instance.logEnable.value, isFalse);
     expect(Log.logFileWriter, isNull);
   });
+
+  test('日志文件无法打开时继续运行并可安全关闭日志', () async {
+    final clock = DateTime(2026, 11, 27, 22);
+    await Directory('${tempDir.path}/2026-11-27 22-00-00.log').create();
+    final writer = LogFileWriter(
+      directory: tempDir,
+      now: () => clock,
+      writeSystemMetadata: false,
+    );
+    Log.logFileWriter = writer;
+    await writer.ready;
+    writer.write('日志写入失败不能影响应用');
+    await writer.flush();
+    writer.write('失败后的新日志');
+    await writer.close();
+  });
 }

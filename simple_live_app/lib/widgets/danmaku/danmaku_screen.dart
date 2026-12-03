@@ -64,10 +64,16 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
   late double _danmakuHeight;
 
   /// 弹幕轨道数
-  late int _trackCount;
+  int _trackCount = 0;
 
   /// 弹幕轨道位置
-  late List<double> _trackYPositions;
+  ///
+  /// 首帧布局前为空数组：此时收到的弹幕宁可先拒绝，也不要在访问 `late`
+  /// 字段时抛错把整条消息回调打断。
+  List<double> _trackYPositions = const [];
+
+  /// 画布最后一次登记的控制器，用于全屏/窗口切换后重新挂回房间。
+  late final DanmakuController<T> _controller;
 
   late final _random = Random();
 
@@ -93,12 +99,13 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     _opacityNotifier = ValueNotifier(_option.opacity);
     _optionNotifier.addListener(_syncOpacity);
 
-    widget.createdController(DanmakuController<T>(
+    _controller = DanmakuController<T>(
       addDanmaku: _addDanmaku,
       updateOption: _updateOption,
       pause: _pause,
       resume: _resume,
       clear: _clear,
+      resync: _resync,
       getOption: () => _option,
       isRunning: () => _running,
       findDanmaku: findDanmaku,
@@ -108,7 +115,25 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
       scrollDanmaku: _scrollDanmakuItems,
       staticDanmaku: _staticDanmakuItems.value,
       specialDanmaku: _specialDanmakuItems,
-    ));
+    );
+    widget.createdController(_controller);
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    // 全屏、退出全屏、恢复窗口都会重建播放器外层布局，画布元素可能整块搬到
+    // 另一棵子树里。搬动后房间若还握着旧的控制器，新弹幕就会送进一块不再
+    // 绘制的画布；每次重新激活都登记一次，保证房间指向当前这块画布。
+    widget.createdController(_controller);
+    if (_running && _hasItems && !_ticker.isActive) {
+      _ticker.start();
+    }
+    // `activate` 处在构建阶段，此刻直接通知监听者会命中「build 期间
+    // markNeedsBuild」；搬到当前帧结束之后再补一次重绘。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _repaintNow();
+    });
   }
 
   @override
@@ -170,6 +195,10 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     DanmakuContentItem<T> content,
     bool Function(double, double) canAdd,
   ) {
+    // 退出全屏后外层布局会先重建、再收到房间推来的弹幕：这一拍如果轨道表还是
+    // 空的（首帧前或尺寸刚变过），弹幕会因为「没有轨道可放」被静默丢掉。
+    _ensureTracks();
+
     bool added = false;
 
     final paragraph = DmUtils.generateParagraph(
@@ -343,6 +372,72 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     }
   }
 
+  bool get _hasItems =>
+      _scrollDanmakuItems.isNotEmpty ||
+      _staticDanmakuItems.value.isNotEmpty ||
+      _specialDanmakuItems.isNotEmpty;
+
+  /// 立刻按当前数据重绘一层。
+  ///
+  /// 画布内容来自 `_tickNotifier` / `_staticDanmakuItems`，清空或换尺寸后如果
+  /// 不主动通知，屏幕上会一直留着上一帧的旧弹幕。
+  void _repaintNow() {
+    _tickNotifier.refresh();
+    _staticDanmakuItems.refresh();
+  }
+
+  /// 全屏 / 退出全屏 / 恢复窗口后的重新同步入口。
+  ///
+  /// 1. 重新把控制器登记给房间，避免房间仍向上一块画布投递弹幕；
+  /// 2. 丢掉按旧尺寸排好、现在已经落到画布外再也画不出来的弹幕——
+  ///    它们不会被绘制，却一直占着轨道，导致新弹幕始终进不来；
+  /// 3. 还有弹幕在飞就把 ticker 重新拉起来，然后立刻重绘。
+  void _resync() {
+    if (!mounted) return;
+    widget.createdController(_controller);
+    _reapUnpaintable();
+    if (_running && _hasItems && !_ticker.isActive) {
+      _ticker.start();
+    }
+    _repaintNow();
+  }
+
+  /// 回收当前视口下已经无法再绘制的弹幕。
+  ///
+  /// 窗口从全屏缩回窗口时，宽度会从 2K 掉到 1K 左右：按旧宽度出生的弹幕
+  /// `xPosition` 已经超过新宽度，绘制时会被直接判定 `expired`，但轨道判定
+  /// 仍然把它们算作占用，于是所有轨道被永久堵死。这里在尺寸变化或重新同步
+  /// 时直接清掉，保证新弹幕能立刻进来。
+  void _reapUnpaintable() {
+    if (_viewWidth <= 0) return;
+    final limit = _viewWidth + 1;
+    _scrollDanmakuItems.removeWhere((item) {
+      if (item.expired) {
+        item.dispose();
+        return true;
+      }
+      if (item.suspend) return false;
+      if (item.xPosition > limit) {
+        item.expired = true;
+        item.dispose();
+        return true;
+      }
+      return false;
+    });
+    _specialDanmakuItems.removeWhere((item) {
+      if (!item.expired) return false;
+      item.dispose();
+      return true;
+    });
+  }
+
+  /// 布局来之前就收到弹幕时补算一次轨道，避免轨道表为空导致弹幕被静默丢弃。
+  void _ensureTracks() {
+    if (_trackYPositions.isNotEmpty) return;
+    if (_viewHeight <= 0 || _danmakuHeight <= 0) return;
+    _calcTracks();
+  }
+
   /// 清空弹幕
   void _clear() {
     if (!mounted) return;
@@ -354,6 +449,9 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     } else {
       _tickNotifier.refresh();
     }
+    // 清空后必须让绘制层知道数据已变：ticker 正在跑时下一帧自然会重绘，
+    // 但 ticker 停着时（画布刚好空过一轮）不主动通知会一直留着旧画面。
+    _repaintNow();
   }
 
   /// 更新弹幕设置
@@ -565,11 +663,19 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     return LayoutBuilder(
       builder: (context, constraints) {
         /// 计算视图宽度
-        _viewWidth = constraints.maxWidth;
+        final viewWidth = constraints.maxWidth;
         final viewHeight = constraints.maxHeight;
-        if (_viewHeight != viewHeight) {
+        final widthChanged = _viewWidth != viewWidth;
+        _viewWidth = viewWidth;
+        if (_viewHeight != viewHeight || widthChanged) {
           _viewHeight = viewHeight;
           _calcTracks();
+        }
+        // 全屏收回窗口时宽度会大幅缩小，按旧宽度出生的弹幕已经跑到视口右侧
+        // 之外：它们画不出来，却一直占着轨道名额，新弹幕因此永远排不进来。
+        // 尺寸一变小就当场回收，让轨道和节流计数立刻回到干净状态。
+        if (widthChanged) {
+          _reapUnpaintable();
         }
 
         return ClipRect(

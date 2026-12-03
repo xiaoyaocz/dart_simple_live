@@ -44,7 +44,6 @@ mixin PlayerMixin {
   bool get isIosPlayback => Platform.isIOS;
   bool get isMobilePlayback => isAndroidPlayback || isIosPlayback;
   double get windowsDisplayHz => 0;
-  bool _windowsInterpolationWasEnabled = false;
   bool _mobileInterpolationWasEnabled = false;
   Size? _windowsViewportSize;
   double _windowsViewportDpr = 1.0;
@@ -95,16 +94,20 @@ mixin PlayerMixin {
         _ => isWindowsPlayback ? '0.5' : '0.8',
       };
 
-  Future<void> _applyWindowsSuperResolution(NativePlayer pp) async {
+  Future<void> _applyWindowsSuperResolution(
+    NativePlayer pp, {
+    Future<String?>? shaderPath,
+  }) async {
     if (!isWindowsPlayback || isPlayerClosing) return;
     final enabled = AppSettingsController.instance.windowsSuperResolution.value;
     if (!enabled) {
       await pp.setProperty('glsl-shaders', '');
       return;
     }
-    final shaderPath = await WindowsShaderAssets.resolveFsrcnnxPath();
-    if (shaderPath != null && shaderPath.isNotEmpty) {
-      await pp.setProperty('glsl-shaders', shaderPath);
+    final path = await (shaderPath ?? WindowsShaderAssets.resolveFsrcnnxPath());
+    if (path != null && path.isNotEmpty && !isPlayerClosing &&
+        AppSettingsController.instance.windowsSuperResolution.value) {
+      await pp.setProperty('glsl-shaders', path);
     }
   }
 
@@ -131,20 +134,12 @@ mixin PlayerMixin {
     return false;
   }
 
-  Future<void> _applyWindowsInterpolation(NativePlayer pp) async {
-    if (!isWindowsPlayback || isPlayerClosing) return;
-    _windowsInterpolationWasEnabled = await _setInterpolationProperties(
-      pp,
-      enabled: AppSettingsController.instance.windowsInterpolation.value,
-      wasEnabled: _windowsInterpolationWasEnabled,
-    );
-  }
-
   Future<void> _applyMobileDeband(NativePlayer pp) async {
     if (!isMobilePlayback || isPlayerClosing) return;
     await MobileVideoQuality.applyDeband(
       pp,
       enabled: AppSettingsController.instance.mobileDeband.value,
+      isAndroid: isAndroidPlayback,
     );
   }
 
@@ -228,12 +223,20 @@ mixin PlayerMixin {
     var pp = player.platform as NativePlayer;
     final settings = AppSettingsController.instance;
     if (isWindowsPlayback) {
+      final shaderPath = settings.windowsSuperResolution.value
+          ? WindowsShaderAssets.resolveFsrcnnxPath().catchError((Object error) {
+              Log.d('超分资源预读失败：${error.runtimeType}');
+              return null;
+            })
+          : null;
       await pp.setProperty('http-proxy', '');
       await WindowsVideoQuality.applyBaseProperties(pp);
-      await _applyWindowsSuperResolution(pp);
-      await _applyWindowsInterpolation(pp);
+      await _applyWindowsSuperResolution(pp, shaderPath: shaderPath);
+      await pp.setProperty('interpolation', 'no');
+      await pp.setProperty('video-sync', 'audio');
       // 保留音频变速防变调，配合稳态画质参数。
       await pp.setProperty('audio-pitch-correction', 'yes');
+      await pp.setProperty('audio-exclusive', 'no');
     } else if (isMobilePlayback) {
       await MobileVideoQuality.applyBaseProperties(
         pp,
@@ -254,12 +257,18 @@ mixin PlayerMixin {
     final cacheSecs = switch (bufferMode) {
       1 => '30',
       2 => '10',
-      _ => isWindowsPlayback ? '30' : '20',
+      _ => isWindowsPlayback
+          ? '30'
+          : (isAndroidPlayback ? '15' : '20'),
     };
     await pp.setProperty('cache-on-disk', 'no');
     await pp.setProperty('cache-secs', cacheSecs);
     await pp.setProperty(
-        'demuxer-max-back-bytes', isWindowsPlayback ? '16777216' : '8388608');
+      'demuxer-max-back-bytes',
+      isWindowsPlayback
+          ? '16777216'
+          : (isAndroidPlayback ? '4194304' : '8388608'),
+    );
     await pp.setProperty('cache-pause', 'yes');
     // Desktop live-edge streams may deliver in real time: requiring two seconds
     // here can delay startup while leaving the first decoded image frozen.
@@ -275,13 +284,17 @@ mixin PlayerMixin {
     );
     playbackDiagnostics ??= PlaybackDiagnostics(
       read: (key) => pp.getProperty(key, waitForInitialization: false),
+      readPassiveCacheSeconds: () {
+        final ahead = player.state.buffer - player.state.position;
+        if (ahead <= Duration.zero) return null;
+        return ahead.inMilliseconds / 1000.0;
+      },
+      passiveOnlyByDefault:
+          isAndroidPlayback && !settings.preferNativeFrameRate.value,
       onSample: playbackSample,
     );
     // 设置音频输出驱动
-    if (isWindowsPlayback && settings.windowsAudioExclusive.value) {
-      await pp.setProperty('ao', 'wasapi');
-      await pp.setProperty('audio-exclusive', 'yes');
-    } else if (settings.customPlayerOutput.value) {
+    if (settings.customPlayerOutput.value) {
       if (player.platform is NativePlayer) {
         await (player.platform as dynamic).setProperty(
           'ao',
@@ -289,10 +302,6 @@ mixin PlayerMixin {
               .audioOutput(settings.audioOutputDriver.value),
         );
       }
-    }
-    // media_kit 仓库更新导致的问题，临时解决办法
-    if (isAndroidPlayback) {
-      await pp.setProperty('force-seekable', 'yes');
     }
   }
 
@@ -354,6 +363,17 @@ mixin PlayerStateMixin on PlayerMixin {
 
   /// 是否处于全屏状态
   RxBool fullScreenState = false.obs;
+
+  /// 全屏关注抽屉是否展开（复用播放器内浮层，避免重复压栈和冷重建）
+  final RxBool followDrawerOpen = false.obs;
+
+  void openFollowDrawer() => followDrawerOpen.value = true;
+
+  void closeFollowDrawer() {
+    if (followDrawerOpen.value) {
+      followDrawerOpen.value = false;
+    }
+  }
 
   /// 显示手势Tip
   RxBool showGestureTip = false.obs;
@@ -452,8 +472,17 @@ mixin PlayerDanmakuMixin on PlayerStateMixin {
   /// 弹幕控制器
   DanmakuController? danmakuController;
 
+  /// 正在执行画布重挂，防止 `resync()` 再次触发登记形成递归。
+  bool _resyncingDanmaku = false;
+
   void initDanmakuController(DanmakuController e) {
+    final replaced = !identical(danmakuController, e);
     danmakuController = e;
+    // 画布换了一块（例如全屏与窗口布局各自重建了一次 Stack）：旧画布上的
+    // 弹幕不会再被绘制，新画布需要立刻对齐一遍，否则房间会继续往死画布投递。
+    if (replaced) {
+      resyncDanmakuCanvas();
+    }
     // danmakuController?.updateOption(
     //   DanmakuOption(
     //     fontSize: AppSettingsController.instance.danmuSize.value,
@@ -465,6 +494,31 @@ mixin PlayerDanmakuMixin on PlayerStateMixin {
     //         .values[AppSettingsController.instance.danmuFontWeight.value],
     //   ),
     // );
+  }
+
+  /// 让当前弹幕画布重新对齐到房间。
+  ///
+  /// 全屏 / 退出全屏 / 恢复窗口后调用：重新登记控制器、回收按旧尺寸排好但
+  /// 已经画不出来的残留弹幕，必要时重启绘制。幂等，重复调用无副作用。
+  void resyncDanmakuCanvas() {
+    final controller = danmakuController;
+    if (controller == null || _resyncingDanmaku) return;
+    _resyncingDanmaku = true;
+    try {
+      controller.resync();
+    } finally {
+      _resyncingDanmaku = false;
+    }
+  }
+
+  /// 等当前帧布局完成（窗口尺寸已落定）后再对齐画布。
+  void scheduleDanmakuResync() {
+    if (danmakuController == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      resyncDanmakuCanvas();
+    });
+    // 窗口尺寸可能分几帧收敛，隔一拍再补一次；`resync` 幂等，多调不会重复订阅。
+    Future.delayed(const Duration(milliseconds: 180), resyncDanmakuCanvas);
   }
 
   void updateDanmuOption(DanmakuOption? option) {
@@ -499,6 +553,7 @@ mixin PlayerDanmakuMixin on PlayerStateMixin {
 mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   final DeviceInfoPlugin deviceInfo = DeviceInfoPlugin();
   bool _changingFullScreen = false;
+  bool get isChangingFullScreen => _changingFullScreen;
   bool _restoringWindowSize = false;
   bool _playerClosing = false;
 
@@ -590,11 +645,13 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     } finally {
       _changingFullScreen = false;
     }
+    scheduleDanmakuResync();
     //danmakuController?.clear();
   }
 
   /// 退出全屏
   Future<void> exitFull() async {
+    closeFollowDrawer();
     if (smallWindowState.value) {
       await exitSmallWindow();
       return;
@@ -615,9 +672,11 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
         await windowManager.setTitleBarStyle(TitleBarStyle.normal);
       }
       fullScreenState.value = false;
+      lockControlsState.value = false;
     } finally {
       _changingFullScreen = false;
     }
+    scheduleDanmakuResync();
 
     //danmakuController?.clear();
   }
@@ -634,6 +693,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       final current = await windowManager.isFullScreen();
       if (_playerClosing && requested != false) return;
       final target = requested ?? !current;
+      if (!target) closeFollowDrawer();
       // 在 resize 前准备布局；即使内部状态过期，也按实际窗口决定方向。
       fullScreenState.value = target;
       if (current != target) await windowManager.setFullScreen(target);
@@ -641,9 +701,13 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     } finally {
       try {
         fullScreenState.value = await windowManager.isFullScreen();
+        if (!fullScreenState.value) lockControlsState.value = false;
       } finally {
         _changingFullScreen = false;
       }
+      // 全屏切换改变了视频区尺寸：让弹幕层重新挂回房间并清掉旧尺寸残留，
+      // 否则窗口恢复后弹幕会停在退出前那一层不动。
+      scheduleDanmakuResync();
     }
   }
 
@@ -670,6 +734,8 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       await windowManager.setSize(Constant.kDefaultWindowSize);
     } finally {
       _restoringWindowSize = false;
+      // 从最大化 / 全屏恢复默认尺寸同样会改视频区宽高，弹幕层要跟着对齐。
+      scheduleDanmakuResync();
     }
   }
 
@@ -704,6 +770,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       } finally {
         _changingFullScreen = false;
       }
+      scheduleDanmakuResync();
     }
   }
 
@@ -724,9 +791,11 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
         await windowManager.setAlwaysOnTop(false);
         smallWindowState.value = false;
         fullScreenState.value = false;
+        lockControlsState.value = false;
       } finally {
         _changingFullScreen = false;
       }
+      scheduleDanmakuResync();
       //windowManager.setAlignment(Alignment.center);
     }
   }
@@ -1088,7 +1157,6 @@ class PlayerController extends BaseController
   NativeRefreshController? _nativeRefresh;
   StreamSubscription<Tracks>? _sourceTracks;
   Worker? _superResWorker;
-  Worker? _interpolationWorker;
   Worker? _mobileDebandWorker;
   Worker? _mobileInterpolationWorker;
   Worker? _displayHzWorker;
@@ -1102,7 +1170,7 @@ class PlayerController extends BaseController
     if (_nativeRefresh != null || _playerClosing) return;
     final refresh = _nativeRefresh = NativeRefreshController();
     refresh.start();
-    if (isWindowsPlayback || isMobilePlayback) {
+    if (isMobilePlayback) {
       _displayHzWorker = ever<double>(refresh.displayHz, (_) {
         if (_playerClosing ||
             !hasInitializedPlayer ||
@@ -1110,11 +1178,7 @@ class PlayerController extends BaseController
           return;
         }
         final pp = player.platform as NativePlayer;
-        if (isWindowsPlayback &&
-            AppSettingsController.instance.windowsInterpolation.value) {
-          unawaited(_applyWindowsInterpolation(pp).catchError((Object _) {}));
-        } else if (isMobilePlayback &&
-            AppSettingsController.instance.mobileInterpolation.value) {
+        if (AppSettingsController.instance.mobileInterpolation.value) {
           unawaited(_applyMobileInterpolation(pp).catchError((Object _) {}));
         }
       });
@@ -1141,18 +1205,6 @@ class PlayerController extends BaseController
             unawaited((() async {
               try {
                 await _applyWindowsSuperResolution(
-                    player.platform as NativePlayer);
-              } catch (_) {}
-            })());
-          }
-        });
-        _interpolationWorker = ever<bool>(settings.windowsInterpolation, (_) {
-          if (!_playerClosing &&
-              hasInitializedPlayer &&
-              player.platform is NativePlayer) {
-            unawaited((() async {
-              try {
-                await _applyWindowsInterpolation(
                     player.platform as NativePlayer);
               } catch (_) {}
             })());
@@ -1250,8 +1302,6 @@ class PlayerController extends BaseController
     _sourceTracks?.cancel();
     _superResWorker?.dispose();
     _superResWorker = null;
-    _interpolationWorker?.dispose();
-    _interpolationWorker = null;
     _mobileDebandWorker?.dispose();
     _mobileDebandWorker = null;
     _mobileInterpolationWorker?.dispose();
@@ -1290,6 +1340,7 @@ class PlayerController extends BaseController
 
   void showDebugInfo() {
     final refresh = _nativeRefresh;
+    playbackDiagnostics?.setDetailedSampling(true);
     Utils.showBottomSheet(
       title: "播放信息",
       child: ListView(
@@ -1302,8 +1353,7 @@ class PlayerController extends BaseController
           if (refresh != null) Obx(() {
             final settings = AppSettingsController.instance;
             final interpOn =
-                (isWindowsPlayback && settings.windowsInterpolation.value) ||
-                    (isMobilePlayback && settings.mobileInterpolation.value);
+                isMobilePlayback && settings.mobileInterpolation.value;
             return ListTile(
               title: const Text('原生帧率 / 屏幕刷新率'),
               subtitle: Text('直播源 ${refresh.sourceFps.value > 0 ? '${refresh.sourceFps.value.toStringAsFixed(2)} fps' : '读取中'} · '
@@ -1415,12 +1465,13 @@ class PlayerController extends BaseController
           ),
         ],
       ),
-    );
+    ).whenComplete(() => playbackDiagnostics?.setDetailedSampling(false));
   }
 
   @override
   void onClose() async {
     Log.w("播放器关闭");
+    closeFollowDrawer();
     _playerClosing = true;
     hideControlsTimer?.cancel();
     hidevolumeTimer?.cancel();

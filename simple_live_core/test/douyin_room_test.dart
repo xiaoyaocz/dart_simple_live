@@ -150,6 +150,47 @@ void main() {
     });
   }
 
+  test('严格档位隔离原画与蓝光的重复地址，只保留对应的独立线路', () async {
+    final room = roomResponse()['data']['data'][0];
+    final pull = room['stream_url']['live_core_sdk_data']['pull_data'];
+    pull['options']['qualities'] = [
+      {'name': '原画', 'sdk_key': 'origin', 'level': 5},
+      {'name': '蓝光', 'sdk_key': 'uhd', 'level': 4},
+      {'name': '超清', 'sdk_key': 'hd', 'level': 3},
+    ];
+    pull['stream_data'] = {
+      'data': {
+        'origin': {
+          'main': {'flv': 'https://cdn.test/hd.flv?a=1&b=2'},
+          'backup': {'flv': 'https://cdn.test/original.flv'},
+        },
+        'uhd': {
+          'main': {'flv': 'https://cdn.test/hd.flv?a=1&b=2'},
+        },
+        'hd': {
+          'main': {'flv': 'https://cdn.test/hd.flv?b=2&a=1'},
+        },
+      },
+    };
+    final site = DouyinSite(strictQuality: true);
+    final detail = LiveRoomDetail(
+      roomId: '1', title: '', cover: '', userName: '', userAvatar: '',
+      online: 0, status: true, url: '', data: room['stream_url'],
+    );
+    final tiers = await site.getPlayQualites(detail: detail);
+    expect(tiers.map((tier) => tier.quality), ['原画', '蓝光', '超清']);
+    expect(tiers.map((tier) => tier.isAvailable), [true, false, true]);
+    final results = await Future.wait(tiers.map(
+      (tier) => site.getPlayUrls(detail: detail, quality: tier),
+    ));
+    expect(results.map((result) => result.urls), [
+      ['https://cdn.test/original.flv'],
+      [],
+      ['https://cdn.test/hd.flv?b=2&a=1'],
+    ]);
+    expect(results.map((result) => result.actualQuality), everyElement(isNull));
+  });
+
   void intercept(void Function(RequestOptions, RequestInterceptorHandler) run) {
     final interceptor = InterceptorsWrapper(onRequest: run);
     core.HttpClient.instance.dio.interceptors.add(interceptor);
@@ -170,6 +211,81 @@ void main() {
         response: Response(requestOptions: request, statusCode: code),
       ),
     );
+  }
+
+  for (final needsVisitorCookie in [false, true]) {
+    test('最高档补取独立原画并按需更新访客会话（$needsVisitorCookie）', () async {
+      final response = roomResponse();
+      final row = response['data']['data'][0] as Map;
+      final roomStream = row['stream_url'] as Map;
+      final pull = roomStream['live_core_sdk_data']['pull_data'];
+      final options = {
+        'qualities': [
+          {'name': '原画', 'sdk_key': 'origin', 'level': 5},
+          {'name': '超清', 'sdk_key': 'hd', 'level': 3},
+        ],
+      };
+      pull['options'] = options;
+      Map routes(String origin) => {
+        'common': {'note': '直播'},
+        'data': {
+          'origin': {'main': {'flv': origin}},
+          'hd': {'main': {'flv': 'https://cdn.test/hd.flv'}},
+        },
+      };
+      pull['stream_data'] = jsonEncode(routes('https://cdn.test/hd.flv'));
+      final webData = jsonEncode(routes('https://cdn.test/original.flv'));
+      final length = utf8.encode(webData).length.toRadixString(16);
+      final roomInfo = {
+        'room': row,
+        'web_stream_url': {
+          'live_core_sdk_data': {
+            'pull_data': {'options': options, 'stream_data': r'$a'},
+          },
+        },
+      };
+      final payloads = [
+        'a:T$length,',
+        webData.substring(0, 15),
+        webData.substring(15),
+        'b:${jsonEncode({'state': {'roomStore': {'roomInfo': roomInfo}}})}\n',
+      ];
+      final html = payloads.map(
+        (payload) => '<script>self.__pace_f.push([1,${jsonEncode(payload)}])</script>',
+      ).join();
+      var pageRequests = 0;
+      var pageHeadRequests = 0;
+      intercept((request, handler) {
+        final isPage = request.uri.path == '/123';
+        if (isPage && request.method == 'GET') pageRequests++;
+        if (isPage && request.method == 'HEAD') pageHeadRequests++;
+        final cookie = request.headers.entries
+            .where((entry) => entry.key.toLowerCase() == 'cookie')
+            .map((entry) => entry.value.toString())
+            .join();
+        handler.resolve(Response(
+          requestOptions: request,
+          statusCode: 200,
+          headers: Headers.fromMap({'set-cookie': ['ttwid=refreshed']}),
+          data: request.method == 'HEAD'
+              ? ''
+              : !isPage
+                  ? response
+                  : needsVisitorCookie && !cookie.contains('ttwid=refreshed')
+                      ? '<html>session required</html>'
+                      : html,
+        ));
+      });
+      final site = DouyinSite(strictQuality: true);
+      final detail = await site.getRoomDetail(roomId: '123');
+      final tiers = await site.getPlayQualites(detail: detail);
+      expect(pageRequests, needsVisitorCookie ? 2 : 1);
+      expect(pageHeadRequests, needsVisitorCookie ? 1 : 0);
+      expect(tiers.first.quality, '原画');
+      expect(tiers.first.isAvailable, isTrue);
+      final play = await site.getPlayUrls(detail: detail, quality: tiers.first);
+      expect(play.urls, ['https://cdn.test/original.flv']);
+    });
   }
 
   for (final emptyResponse in [false, true]) {

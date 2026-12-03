@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -33,6 +34,7 @@ import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/history.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controller.dart';
+import 'package:simple_live_app/modules/live_room/player/volume_step.dart';
 import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
 import 'package:simple_live_app/services/danmaku_filter.dart';
 import 'package:simple_live_app/services/db_service.dart';
@@ -777,6 +779,21 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       if (!_isCurrentRequest(request)) return;
       qualites.value = playQualites;
       _markOpen('清晰度');
+      if (_strictDouyinQuality) {
+        _nativeAutoSelection = false;
+        currentQuality = playQualites.indexWhere((quality) => quality.isAvailable);
+        if (currentQuality < 0) {
+          errorMsg.value = '抖音暂未提供可用的独立画质线路';
+          return;
+        }
+        if (currentQuality > 0) {
+          SmartDialog.showToast(
+            '暂未取得「${playQualites.first.quality}」线路，已选择最高可用档「${playQualites[currentQuality].quality}」',
+          );
+        }
+        getPlayUrl(request: request);
+        return;
+      }
       final qualityLevel = await getQualityLevel();
       final preferNativeFps =
           AppSettingsController.instance.preferNativeFrameRate.value;
@@ -804,6 +821,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     } catch (e) {
       if (!_isCurrentRequest(request)) return;
       Log.logPrint(e);
+      if (_strictDouyinQuality) {
+        errorMsg.value = '未能获取抖音画质线路，请刷新重试';
+        return;
+      }
       SmartDialog.showToast("无法读取播放清晰度");
     }
   }
@@ -842,16 +863,24 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     }
   }
 
-  void getPlayUrl({int? request}) async {
+  bool get _strictDouyinQuality {
+    final source = site.liveSite;
+    return source is DouyinSite && source.strictQuality;
+  }
+
+  void getPlayUrl({int? request}) => _loadPlayUrl(request: request);
+
+  void _loadPlayUrl({int? request, int? qualityIndex}) async {
     if (roomOffline.value) return;
     final currentRequest = request ?? _playback.advance();
+    final index = qualityIndex ?? currentQuality;
     if (!_isCurrentRequest(currentRequest) ||
-        currentQuality < 0 ||
-        currentQuality >= qualites.length ||
+        index < 0 ||
+        index >= qualites.length ||
         detail.value == null) {
       return;
     }
-    final quality = qualites[currentQuality];
+    final quality = qualites[index];
     final roomDetail = detail.value!;
     try {
       var playUrl = await _retryPlayRequest(() async {
@@ -892,6 +921,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       playUrls.value = urls;
       _markOpen('地址');
       playHeaders = playUrl.headers;
+      currentQuality = index;
       _updatePlayingQuality(playUrl, quality);
       currentLineIndex = 0;
       currentLineInfo.value = "线路1";
@@ -907,6 +937,12 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       Log.logPrint(e);
       if (site.id == Constant.kHuya && e is StateError) {
         errorMsg.value = e.message.toString();
+      }
+      if (_strictDouyinQuality) {
+        final message = '暂未取得「${quality.quality}」线路，请刷新重试';
+        if (playUrls.isEmpty) errorMsg.value = message;
+        SmartDialog.showToast(message);
+        return;
       }
       SmartDialog.showToast("无法读取播放地址");
     }
@@ -1027,6 +1063,11 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         }
       } catch (e) {
         if (!isCurrent()) return;
+        if (_strictDouyinQuality) {
+          Log.logPrint(e);
+          _checkPlaybackFailure(error: '抖音线路打开失败', nativeTerminal: true);
+          return;
+        }
         if (await _confirmRoomOffline(request)) return;
         if (!isCurrent()) return;
         Log.logPrint(e);
@@ -1197,6 +1238,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       } else if (mediaErrorRetryCount < 2) {
         mediaErrorRetryCount++;
         await setPlayer();
+      } else if (_strictDouyinQuality) {
+        errorMsg.value = '「$_requestedQuality」线路均无法播放，请刷新或手动切换画质';
       } else if (error == null) {
         errorMsg.value = '直播连接已中断，请刷新重试';
       } else {
@@ -1232,8 +1275,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       final qualities = await source.getPlayQualites(detail: freshRoom);
       if (!stillStalled()) return;
       for (final freshQuality in qualities) {
-        if (freshQuality.sort != quality.sort ||
-            freshQuality.quality != quality.quality) continue;
+        if (freshQuality.quality != quality.quality ||
+            (!_strictDouyinQuality && freshQuality.sort != quality.sort)) continue;
         var fresh = await source.getPlayUrls(detail: freshRoom, quality: freshQuality);
         if (!stillStalled()) return;
         if (_nativeAutoSelection && AppSettingsController.instance.preferNativeFrameRate.value) {
@@ -1259,6 +1302,11 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           return;
         }
         break;
+      }
+      if (_strictDouyinQuality &&
+          !qualities.any((q) => q.quality == quality.quality && q.isAvailable)) {
+        errorMsg.value = '抖音当前未提供「${quality.quality}」线路，请刷新或手动切换画质';
+        return;
       }
     } catch (e) {
       Log.d('抖音刷新播放地址失败：${e.runtimeType}');
@@ -1326,7 +1374,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         _playback.shortBufferingTimer = null;
         if (!_isCurrentRequest(request) || revision != _playback.openRevision ||
             currentLineIndex != line || isBackground || !liveStatus.value ||
-            _playback.recovery != null || !player.state.buffering) {
+            _playback.recovery != null || !player.state.buffering ||
+            player.state.position > position) {
           return;
         }
         final start = _playback.rebufferBurstStart;
@@ -1698,7 +1747,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   /// 复制新生成的直播流
   void copyPlayUrl() async {
     // 未开播不复制
-    if (!liveStatus.value) {
+    if (!liveStatus.value || currentQuality < 0 || currentQuality >= qualites.length) {
       return;
     }
     var playUrl = await site.liveSite
@@ -1730,11 +1779,27 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     );
   }
 
-  void showVolumeSlider(BuildContext targetContext) {
+  /// 滚轮落在音量卡片上时直接调音量：卡片本身就是“音量控件区域”，
+  /// 事件不再需要冒泡给画面层。
+  void nudgeVolumeByWheel(double scrollDeltaY) {
+    final settings = AppSettingsController.instance;
+    final next = volumeAfterScroll(settings.playerVolume.value, scrollDeltaY);
+    if (next != settings.playerVolume.value) {
+      settings.setPlayerVolume(next);
+      player.setVolume(next);
+    }
+    _restartVolumeSliderDismissTimer();
+  }
+
+  void _restartVolumeSliderDismissTimer() {
     _volumeSliderTimer?.cancel();
     _volumeSliderTimer = Timer(const Duration(milliseconds: 2500), () {
       SmartDialog.dismiss(status: SmartStatus.attach, tag: _volumeSliderTag);
     });
+  }
+
+  void showVolumeSlider(BuildContext targetContext) {
+    _restartVolumeSliderDismissTimer();
     if (_volumeSliderOpen) return;
     _volumeSliderOpen = true;
     SmartDialog.showAttach(
@@ -1750,53 +1815,68 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       },
       builder: (context) {
         final colors = Theme.of(context).colorScheme;
-        return Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            color: colors.surfaceContainerHigh,
-            border: Border.all(color: colors.outlineVariant),
-          ),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Obx(
-            () => SizedBox(
-              width: 208,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Icon(Icons.volume_up_outlined,
-                          size: 18, color: colors.onSurfaceVariant),
-                      const SizedBox(width: 8),
-                      Text('音量', style: TextStyle(color: colors.onSurface)),
-                      const Spacer(),
-                      Text(
-                        '${AppSettingsController.instance.playerVolume.value.round()}%',
-                        style: TextStyle(
-                          color: colors.primary,
-                          fontWeight: FontWeight.w600,
+        return Listener(
+          // 滚轮只在卡片范围内生效，并顺延卡片自动隐藏。
+          behavior: HitTestBehavior.opaque,
+          onPointerSignal: (event) {
+            if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) {
+              return;
+            }
+            GestureBinding.instance.pointerSignalResolver.register(event,
+                (signal) {
+              if (signal is PointerScrollEvent) {
+                nudgeVolumeByWheel(signal.scrollDelta.dy);
+              }
+            });
+          },
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              color: colors.surfaceContainerHigh,
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Obx(
+              () => SizedBox(
+                width: 208,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.volume_up_outlined,
+                            size: 18, color: colors.onSurfaceVariant),
+                        const SizedBox(width: 8),
+                        Text('音量', style: TextStyle(color: colors.onSurface)),
+                        const Spacer(),
+                        Text(
+                          '${AppSettingsController.instance.playerVolume.value.round()}%',
+                          style: TextStyle(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
+                      ],
+                    ),
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        thumbShape:
+                            const RoundSliderThumbShape(enabledThumbRadius: 7),
                       ),
-                    ],
-                  ),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape:
-                          const RoundSliderThumbShape(enabledThumbRadius: 7),
+                      child: Slider(
+                        min: 0,
+                        max: 100,
+                        value: AppSettingsController.instance.playerVolume.value,
+                        onChanged: (newValue) {
+                          player.setVolume(newValue);
+                          AppSettingsController.instance
+                              .setPlayerVolume(newValue);
+                        },
+                      ),
                     ),
-                    child: Slider(
-                      min: 0,
-                      max: 100,
-                      value: AppSettingsController.instance.playerVolume.value,
-                      onChanged: (newValue) {
-                        player.setVolume(newValue);
-                        AppSettingsController.instance
-                            .setPlayerVolume(newValue);
-                      },
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -1806,9 +1886,16 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   }
 
   void selectManualQuality(int index) {
+    if (index < 0 || index >= qualites.length || !qualites[index].isAvailable) {
+      return;
+    }
     _nativeFpsCeiling = null;
     _nativeAutoSelection = false;
     _nativeDropGuard.reset();
+    if (_strictDouyinQuality) {
+      _loadPlayUrl(qualityIndex: index);
+      return;
+    }
     currentQuality = index;
     getPlayUrl();
   }
@@ -1829,6 +1916,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
             return RadioListTile(
               value: i,
               title: Text(item.quality),
+              enabled: item.isAvailable,
+              subtitle: item.isAvailable ? null : const Text('平台未提供独立线路'),
             );
           },
         ),
@@ -2185,6 +2274,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   }
 
   void resetRoom(Site site, String roomId) async {
+    closeFollowDrawer();
     resetFollowShortcut();
     if (this.site == site && this.roomId == roomId) {
       return;

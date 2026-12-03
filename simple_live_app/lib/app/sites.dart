@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:simple_live_app/app/constant.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_core/simple_live_core.dart';
@@ -26,7 +28,7 @@ class Sites {
       id: Constant.kDouyin,
       logo: "assets/images/douyin.png",
       name: "抖音直播",
-      liveSite: DouyinSite(),
+      liveSite: DouyinSite(strictQuality: Platform.isWindows),
     ),
   };
 

@@ -217,12 +217,6 @@ class LocalStorageService extends GetxService {
   /// Windows AI 超分着色器开关（FSRCNNX）
   static const String kWindowsSuperResolution = "WindowsSuperResolution";
 
-  /// Windows 动态画面平滑（补帧）开关
-  static const String kWindowsInterpolation = "WindowsInterpolation";
-
-  /// Windows WASAPI 音频独占开关
-  static const String kWindowsAudioExclusive = "WindowsAudioExclusive";
-
   /// 手机端画面去色带（Deband）开关
   static const String kMobileDeband = "MobileDeband";
 

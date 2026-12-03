@@ -32,8 +32,9 @@ class FollowUserPage extends StatefulWidget {
 class _FollowUserPageState extends State<FollowUserPage>
     with SingleTickerProviderStateMixin {
   FollowUserController get controller => Get.find<FollowUserController>();
-  late final AnimationController _filterFade =
-      AnimationController(vsync: this, value: 1);
+  // 必须在 initState 创建：延迟初始化的字段若直到 dispose 才首次访问，
+  // 会在已失活的 Element 上查找 TickerMode 而抛异常。
+  late final AnimationController _filterFade;
   FollowUserTag? _targetFilter;
   double _horizontalDistance = 0;
   int _filterChange = 0;
@@ -42,6 +43,7 @@ class _FollowUserPageState extends State<FollowUserPage>
   @override
   void initState() {
     super.initState();
+    _filterFade = AnimationController(vsync: this, value: 1);
     controller.restoreDefaultFilter();
     // 主导航缓存页面；返回关注页时也恢复默认，而非沿用临时筛选。
     if (Get.isRegistered<IndexedController>()) {
@@ -309,6 +311,16 @@ class _FollowUserPageState extends State<FollowUserPage>
         final name = normalizeFollowCategory(item.categoryName);
         groups.putIfAbsent(name, () => []).add(item);
       }
+      // 排序在 Obx 作用域内做一次，不要放进 SliverLayoutBuilder：
+      // 后者每次布局都会跑一遍 builder，几百条数据排序会直接变成逐帧开销。
+      final siteSort = AppSettingsController.instance.siteSort.toList();
+      final sortedGroups = <MapEntry<String, List<FollowUser>>>[];
+      for (final group in controller.sortCategoryGroups(groups)) {
+        sortedGroups.add(MapEntry(
+          group.key,
+          controller.sortCategoryMembers(group.value, siteSort),
+        ));
+      }
       return Stack(
         children: [
           EasyRefresh(
@@ -321,44 +333,61 @@ class _FollowUserPageState extends State<FollowUserPage>
             onRefresh: controller.refreshData,
             child: CustomScrollView(
               slivers: [
-                for (final group in controller.sortCategoryGroups(groups))
+                for (final group in sortedGroups) ...[
                   SliverToBoxAdapter(
-                    key: ValueKey(group.key),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Container(
-                          padding: AppStyle.edgeInsetsV8.copyWith(left: 16),
-                          color: Theme.of(context).scaffoldBackgroundColor,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            '${group.key} ${group.value.length}人',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
+                    key: ValueKey('header-${group.key}'),
+                    child: Container(
+                      padding: AppStyle.edgeInsetsV8.copyWith(left: 16),
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '${group.key} ${group.value.length}人',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
                         ),
-                        LayoutBuilder(builder: (_, constraints) {
-                          final width =
-                              (constraints.maxWidth - 12 * (count - 1)) / count;
+                      ),
+                    ),
+                  ),
+                  // 分组内容按行懒构建：关注量大时（几百上千条）如果整表一次性
+                  // 铺开，等于同时发起几百个图片请求 + 几百次解码，主线程卡住、
+                  // 内存和显存一起顶满，系统随后直接强杀进程。
+                  SliverLayoutBuilder(
+                    key: ValueKey('body-${group.key}'),
+                    builder: (context, constraints) {
+                      final members = group.value;
+                      if (members.isEmpty) {
+                        return const SliverToBoxAdapter(
+                            child: SizedBox.shrink());
+                      }
+                      final columns = count < 1 ? 1 : count;
+                      final available = constraints.crossAxisExtent;
+                      final width =
+                          (available - 12 * (columns - 1)) / columns;
+                      final rows = (members.length / columns).ceil();
+                      return SliverList.builder(
+                        itemCount: rows,
+                        itemBuilder: (context, index) {
+                          final start = index * columns;
+                          final end = start + columns > members.length
+                              ? members.length
+                              : start + columns;
                           return Wrap(
                             spacing: 12,
                             children: [
-                              for (final item in controller.sortCategoryMembers(
-                                  group.value,
-                                  AppSettingsController.instance.siteSort.toList()))
+                              for (var i = start; i < end; i++)
                                 SizedBox(
-                                  key: ValueKey(item.id),
+                                  key: ValueKey(members[i].id),
                                   width: width,
-                                  child: _buildFollowItem(item),
+                                  child: _buildFollowItem(members[i]),
                                 ),
                             ],
                           );
-                        }),
-                      ],
-                    ),
+                        },
+                      );
+                    },
                   ),
+                ],
               ],
             ),
           ),

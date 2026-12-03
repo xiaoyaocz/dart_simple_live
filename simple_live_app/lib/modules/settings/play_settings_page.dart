@@ -167,7 +167,7 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
             Padding(
               padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
               child: Text(
-                "画质与音频增强",
+                "画质增强",
                 style: Get.textTheme.titleSmall,
               ),
             ),
@@ -181,24 +181,6 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                       subtitle: "1080p 放大到 2K/4K 时锐化细节；独显推荐，低配或想省电可关闭",
                       value: controller.windowsSuperResolution.value,
                       onChanged: controller.setWindowsSuperResolution,
-                    ),
-                  ),
-                  AppStyle.divider,
-                  Obx(
-                    () => SettingsSwitch(
-                      title: "动态画面平滑（补帧）",
-                      subtitle: "mpv 时间域帧平滑（非 AI 光流）；高刷屏可按需开启，可能轻微增加延迟",
-                      value: controller.windowsInterpolation.value,
-                      onChanged: controller.setWindowsInterpolation,
-                    ),
-                  ),
-                  AppStyle.divider,
-                  Obx(
-                    () => SettingsSwitch(
-                      title: "WASAPI 音频独占",
-                      subtitle: "绕过系统混音直出声卡；开启后播放直播时其他软件将静音，重进直播间生效",
-                      value: controller.windowsAudioExclusive.value,
-                      onChanged: controller.setWindowsAudioExclusive,
                     ),
                   ),
                 ],
@@ -220,7 +202,7 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                   Obx(
                     () => SettingsSwitch(
                       title: "画面去色带（Deband）",
-                      subtitle: "消除直播暗部压缩色块与断层；GPU 开销极低，默认开启",
+                      subtitle: "消除直播暗部压缩色块与断层；默认关闭，如遇异常请保持关闭",
                       value: controller.mobileDeband.value,
                       onChanged: controller.setMobileDeband,
                     ),

@@ -63,7 +63,10 @@ class WindowsVideoQuality {
         4 => 4.0 / 3.0,
         _ => sourceWidth / sourceHeight,
       };
-      if (physW / physH > aspect) {
+      final widerThanVideo = physW / physH > aspect;
+      // Cover needs the uncropped texture at full display density.
+      final fitByHeight = scaleMode == 2 ? !widerThanVideo : widerThanVideo;
+      if (fitByHeight) {
         targetH = physH;
         targetW = physH * aspect;
       } else {

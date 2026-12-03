@@ -24,8 +24,7 @@ import 'package:simple_live_app/app/utils/listen_fourth_button.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
 import 'package:simple_live_app/models/db/history.dart';
-import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
-import 'package:simple_live_app/modules/multi_view/multi_view_controller.dart';
+import 'package:simple_live_app/modules/live_room/player/desktop_fullscreen_exit.dart';
 import 'package:simple_live_app/modules/other/debug_log_page.dart';
 import 'package:simple_live_app/routes/app_pages.dart';
 import 'package:simple_live_app/routes/route_path.dart';
@@ -50,6 +49,12 @@ import 'package:dynamic_color/dynamic_color.dart';
 void main() async {
   WindowsDirectNetwork.initialize();
   WidgetsFlutterBinding.ensureInitialized();
+  // 给图片缓存一个明确上限：默认 100MB，关注列表 + 全屏抽屉 + 封面同时铺开
+  // 时很容易顶到上限，而每一张解码图在 Android 上还要占一份 GPU 纹理。
+  // 缓存被挤爆之后表现为整机卡死、随后被系统强杀；宁可多解几次图。
+  final imageCache = PaintingBinding.instance.imageCache;
+  imageCache.maximumSize = 500;
+  imageCache.maximumSizeBytes = 64 << 20;
   await SystemProxyService.instance.initialize();
   core_http.HttpClient.instance.enableHttp2(
     shouldUseHttp2: (uri) =>
@@ -214,32 +219,16 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   static const _windowChannel = MethodChannel('simple_live/window');
   final _keyboardFocusNode = FocusNode();
   bool _handlingClose = false;
+  bool _exitingFullScreen = false;
 
   Future<bool> _exitPlayerFullScreen() async {
-    if (Platform.isAndroid ||
-        Platform.isIOS ||
-        !await windowManager.isFullScreen()) {
-      return false;
+    if (_exitingFullScreen) return true;
+    _exitingFullScreen = true;
+    try {
+      return await exitDesktopPlayerFullScreen();
+    } finally {
+      _exitingFullScreen = false;
     }
-    final tag = Get.parameters['instance'];
-    if (Get.currentRoute == RoutePath.kLiveRoomDetail &&
-        Get.isRegistered<LiveRoomController>(tag: tag)) {
-      final controller = Get.find<LiveRoomController>(tag: tag);
-      if (controller.fullScreenState.value) {
-        await controller.exitFull();
-        return true;
-      }
-    }
-    if (Get.currentRoute == RoutePath.kMultiView &&
-        Get.isRegistered<MultiViewController>()) {
-      final controller = Get.find<MultiViewController>();
-      if (controller.fullScreen.value) {
-        await controller.exitFullScreen();
-        return true;
-      }
-    }
-    await windowManager.setFullScreen(false);
-    return true;
   }
 
   @override

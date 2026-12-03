@@ -138,13 +138,9 @@ class AppSettingsController extends GetxController {
 
     windowsSuperResolution.value = LocalStorageService.instance
         .getValue(LocalStorageService.kWindowsSuperResolution, true);
-    windowsInterpolation.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kWindowsInterpolation, false);
-    windowsAudioExclusive.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kWindowsAudioExclusive, false);
 
     mobileDeband.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kMobileDeband, true);
+        .getValue(LocalStorageService.kMobileDeband, false);
     mobileInterpolation.value = LocalStorageService.instance
         .getValue(LocalStorageService.kMobileInterpolation, false);
 
@@ -334,7 +330,7 @@ class AppSettingsController extends GetxController {
   final playerCompatMode = false.obs;
 
   late final playerBufferSize =
-      (outputPolicy.platform == 'windows' ? 256 : 128).obs;
+      (outputPolicy.platform == 'windows' ? 256 : 64).obs;
 
   /// Windows AI 超分着色器开关（FSRCNNX）
   var windowsSuperResolution = true.obs;
@@ -344,24 +340,8 @@ class AppSettingsController extends GetxController {
         .setValue(LocalStorageService.kWindowsSuperResolution, e);
   }
 
-  /// Windows 动态画面平滑（补帧）开关
-  var windowsInterpolation = false.obs;
-  void setWindowsInterpolation(bool e) {
-    windowsInterpolation.value = e;
-    LocalStorageService.instance
-        .setValue(LocalStorageService.kWindowsInterpolation, e);
-  }
-
-  /// Windows WASAPI 音频独占开关
-  var windowsAudioExclusive = false.obs;
-  void setWindowsAudioExclusive(bool e) {
-    windowsAudioExclusive.value = e;
-    LocalStorageService.instance
-        .setValue(LocalStorageService.kWindowsAudioExclusive, e);
-  }
-
   /// 手机端画面去色带（Deband）开关
-  var mobileDeband = true.obs;
+  var mobileDeband = false.obs;
   void setMobileDeband(bool e) {
     mobileDeband.value = e;
     LocalStorageService.instance.setValue(LocalStorageService.kMobileDeband, e);

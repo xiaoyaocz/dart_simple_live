@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:simple_live_tv_app/app/controller/base_controller.dart';
 import 'package:get/get.dart';
 import 'package:media_kit/media_kit.dart';
@@ -278,6 +279,118 @@ class PlayerController extends BaseController
     _logSubscription?.cancel();
   }
 
+  /// 原生 Media3 ExoPlayer 通道，仅在启用 ExoPlayer 且流为 HLS 时使用
+  static const MethodChannel _exoMethodChannel =
+      MethodChannel('simple_live_tv/exo_player');
+  static const EventChannel _exoEventChannel =
+      EventChannel('simple_live_tv/exo_player_events');
+
+  final RxBool usingExoPlayer = false.obs;
+  final RxBool exoFirstFrameRendered = false.obs;
+  final RxBool exoIsPlaying = false.obs;
+  final RxBool exoIsBuffering = false.obs;
+  final RxInt exoRenderedFrames = 0.obs;
+  final RxInt exoDroppedFrames = 0.obs;
+  final RxInt exoWidth = 0.obs;
+  final RxInt exoHeight = 0.obs;
+  final RxDouble exoSourceFps = 0.0.obs;
+
+  StreamSubscription? _exoEventSub;
+  bool _exoPlaybackNotified = false;
+  bool _exoErrorNotified = false;
+
+  void _ensureExoEventListener() {
+    _exoEventSub ??= _exoEventChannel.receiveBroadcastStream().listen((event) {
+      if (!usingExoPlayer.value || event is! Map) return;
+      final type = event['type']?.toString();
+      if (type == 'error') {
+        if (_exoErrorNotified) return;
+        _exoErrorNotified = true;
+        final msg = event['message']?.toString() ?? 'ExoPlayer playback error';
+        Log.d("ExoPlayer错误：$msg");
+        mediaError(msg);
+        return;
+      }
+      if (type == 'log') {
+        Log.d("ExoPlayer: ${event['message']}");
+        return;
+      }
+      if (type == 'state') {
+        final playing = event['isPlaying'] == true;
+        final buffering = event['isBuffering'] == true;
+        final firstFrame = event['firstFrameRendered'] == true;
+        final rendered = (event['renderedFrames'] as num?)?.toInt() ?? 0;
+        final dropped = (event['droppedFrames'] as num?)?.toInt() ?? 0;
+        final w = (event['width'] as num?)?.toInt() ?? 0;
+        final h = (event['height'] as num?)?.toInt() ?? 0;
+        final fps = (event['fps'] as num?)?.toDouble() ?? 0.0;
+
+        exoIsPlaying.value = playing;
+        exoIsBuffering.value = buffering;
+        exoFirstFrameRendered.value = firstFrame;
+        exoRenderedFrames.value = rendered;
+        exoDroppedFrames.value = dropped;
+        if (fps > 0) {
+          exoSourceFps.value = fps;
+        }
+        if (w > 0 && h > 0) {
+          exoWidth.value = w;
+          exoHeight.value = h;
+          width.value = w;
+          height.value = h;
+        }
+        if (playing && firstFrame && !_exoPlaybackNotified) {
+          _exoPlaybackNotified = true;
+          onPlaybackStarted();
+        }
+        onBufferingChanged(buffering);
+      }
+    }, onError: (e) {
+      Log.d("ExoPlayer事件流异常：$e");
+    });
+  }
+
+  Future<void> disposeExoPlayer({bool release = false}) async {
+    usingExoPlayer.value = false;
+    exoFirstFrameRendered.value = false;
+    exoIsPlaying.value = false;
+    exoIsBuffering.value = false;
+    exoRenderedFrames.value = 0;
+    exoDroppedFrames.value = 0;
+    _exoPlaybackNotified = false;
+    _exoErrorNotified = false;
+    if (release) {
+      await _exoEventSub?.cancel();
+      _exoEventSub = null;
+    }
+    try {
+      await _exoMethodChannel.invokeMethod(release ? 'dispose' : 'stop');
+    } catch (_) {}
+  }
+
+  Future<void> openExoPlayer(String url, Map<String, String>? headers) async {
+    _ensureExoEventListener();
+    exoFirstFrameRendered.value = false;
+    exoIsPlaying.value = false;
+    exoIsBuffering.value = true;
+    exoRenderedFrames.value = 0;
+    exoDroppedFrames.value = 0;
+    exoWidth.value = 0;
+    exoHeight.value = 0;
+    exoSourceFps.value = 0.0;
+    _exoPlaybackNotified = false;
+    _exoErrorNotified = false;
+    usingExoPlayer.value = true;
+    await _exoMethodChannel.invokeMethod('open', {
+      'url': url,
+      'headers': headers ?? const <String, String>{},
+    });
+  }
+
+  void onPlaybackStarted() {}
+
+  void onBufferingChanged(bool buffering) {}
+
   void mediaEnd() {}
 
   void mediaError(String error) {}
@@ -287,6 +400,7 @@ class PlayerController extends BaseController
     Log.w("播放器关闭");
     disposeStream();
     disposeDanmakuController();
+    await disposeExoPlayer(release: true);
     await resetSystem();
     await player.dispose();
     super.onClose();

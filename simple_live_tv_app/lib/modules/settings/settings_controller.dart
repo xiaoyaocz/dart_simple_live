@@ -37,6 +37,7 @@ class SettingsController extends BaseController
     });
   }
   var hardwareDecodeFocusNode = AppFocusNode()..isFoucsed.value = true;
+  var exoPlayerFocusNode = AppFocusNode();
   var compatibleModeFocusNode = AppFocusNode();
   var scaleFoucsNode = AppFocusNode();
   var defaultQualityFocusNode = AppFocusNode();

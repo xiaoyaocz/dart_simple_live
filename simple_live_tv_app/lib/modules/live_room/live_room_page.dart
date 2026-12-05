@@ -128,19 +128,43 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     }
     return Stack(
       children: [
-        Video(
-          key: controller.globalPlayerKey,
-          controller: controller.videoController,
-          pauseUponEnteringBackgroundMode:
-              AppSettingsController.instance.playerAutoPause.value,
-          resumeUponEnteringForegroundMode:
-              AppSettingsController.instance.playerAutoPause.value,
-          controls: (state) {
-            return playerControls(state, controller);
-          },
-          aspectRatio: aspectRatio,
-          fit: boxFit,
-        ),
+        Obx(() {
+          if (controller.usingExoPlayer.value) {
+            final w = controller.exoWidth.value;
+            final h = controller.exoHeight.value;
+            final videoAr = aspectRatio ??
+                ((w > 0 && h > 0) ? w / h : 16 / 9);
+            return SizedBox.expand(
+              child: ColoredBox(
+                color: Colors.black,
+                child: FittedBox(
+                  fit: boxFit,
+                  clipBehavior: Clip.hardEdge,
+                  child: SizedBox(
+                    width: 1920,
+                    height: 1920 / videoAr,
+                    child: const AndroidView(
+                      viewType: 'simple_live_tv/exo_player_view',
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+          return Video(
+            key: controller.globalPlayerKey,
+            controller: controller.videoController,
+            pauseUponEnteringBackgroundMode:
+                AppSettingsController.instance.playerAutoPause.value,
+            resumeUponEnteringForegroundMode:
+                AppSettingsController.instance.playerAutoPause.value,
+            controls: (state) {
+              return playerControls(state, controller);
+            },
+            aspectRatio: aspectRatio,
+            fit: boxFit,
+          );
+        }),
         Obx(
           () => Visibility(
             visible:

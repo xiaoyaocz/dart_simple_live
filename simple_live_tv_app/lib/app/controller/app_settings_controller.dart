@@ -62,6 +62,9 @@ class AppSettingsController extends GetxController {
     playerCompatMode.value = LocalStorageService.instance
         .getValue(LocalStorageService.kPlayerCompatMode, true);
 
+    useExoPlayer.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kUseExoPlayer, true);
+
     playerAutoPause.value = LocalStorageService.instance
         .getValue(LocalStorageService.kPlayerAutoPause, false);
 
@@ -112,6 +115,12 @@ class AppSettingsController extends GetxController {
     hardwareDecode.value = e;
     LocalStorageService.instance
         .setValue(LocalStorageService.kHardwareDecode, e);
+  }
+
+  var useExoPlayer = true.obs;
+  void setUseExoPlayer(bool e) {
+    useExoPlayer.value = e;
+    LocalStorageService.instance.setValue(LocalStorageService.kUseExoPlayer, e);
   }
 
   var chatTextSize = 14.0.obs;

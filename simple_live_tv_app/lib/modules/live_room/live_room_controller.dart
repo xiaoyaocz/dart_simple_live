@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:canvas_danmaku/models/danmaku_content_item.dart';
 import 'package:flutter/material.dart';
@@ -214,6 +215,13 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     playUrls.value = playUrl.urls;
     playHeaders = playUrl.headers;
     currentLineIndex = 0;
+    if (AppSettingsController.instance.useExoPlayer.value) {
+      final hlsIndex =
+          playUrls.indexWhere((u) => u.toLowerCase().contains('.m3u8'));
+      if (hlsIndex != -1) {
+        currentLineIndex = hlsIndex;
+      }
+    }
     currentLineInfo.value = "线路${currentLineIndex + 1}";
     //重置错误次数
     mediaErrorRetryCount = 0;
@@ -230,16 +238,27 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void setPlayer() async {
     currentLineInfo.value = "线路${currentLineIndex + 1}";
     errorMsg.value = "";
-    // 初始化播放器并设置 ao 参数
-    await initializePlayer();
-    player.open(
-      Media(
-        playUrls[currentLineIndex],
-        httpHeaders: playHeaders,
-      ),
-    );
+    final url = playUrls[currentLineIndex];
+    final wantExo = Platform.isAndroid &&
+        AppSettingsController.instance.useExoPlayer.value &&
+        url.toLowerCase().contains('.m3u8');
 
-    Log.d("播放链接\r\n：${playUrls[currentLineIndex]}");
+    if (wantExo) {
+      await player.stop();
+      await openExoPlayer(url, playHeaders);
+    } else {
+      await disposeExoPlayer();
+      // 初始化播放器并设置 ao 参数
+      await initializePlayer();
+      await player.open(
+        Media(
+          url,
+          httpHeaders: playHeaders,
+        ),
+      );
+    }
+
+    Log.d("播放链接(${wantExo ? 'ExoPlayer' : 'media_kit'})\r\n：$url");
   }
 
   @override
@@ -368,6 +387,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     liveDanmaku = site.liveSite.getDanmaku();
 
     // 停止播放
+    await disposeExoPlayer();
     await player.stop();
 
     // 刷新信息

@@ -90,6 +90,9 @@ class LocalStorageService extends GetxService {
   /// 播放器兼容模式
   static const String kPlayerCompatMode = "PlayerCompatMode";
 
+  /// 使用 ExoPlayer 内核（实验性，仅支持 HLS 流，FLV 自动回退 media_kit）
+  static const String kUseExoPlayer = "UseExoPlayer";
+
   /// 播放器后台自动暂停
   static const String kPlayerAutoPause = "PlayerAutoPause";
 

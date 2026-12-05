@@ -73,20 +73,9 @@ class DouyinSite implements LiveSite {
       header: await getRequestHeaders(),
     );
 
-    var renderData =
-        RegExp(
-          r'\{\\"pathname\\":\\"\/\\",\\"categoryData.*?\]\\n',
-        ).firstMatch(result)?.group(0) ??
-        "";
-    var renderDataJson = json.decode(
-      renderData
-          .trim()
-          .replaceAll('\\"', '"')
-          .replaceAll(r"\\", r"\")
-          .replaceAll(']\\n', ""),
-    );
+    var categoryDataList = _extractCategoryData(result);
 
-    for (var item in renderDataJson["categoryData"]) {
+    for (var item in categoryDataList) {
       List<LiveSubCategory> subs = [];
       var id = '${item["partition"]["id_str"]},${item["partition"]["type"]}';
       for (var subItem in item["sub_partition"]) {
@@ -116,6 +105,63 @@ class DouyinSite implements LiveSite {
       categories.add(category);
     }
     return categories;
+  }
+
+  /// 从抖音首页 HTML/RSC 载荷中提取 categoryData 数组，避免正则越界匹配
+  List<dynamic> _extractCategoryData(String html) {
+    const escapedKey = r'\"categoryData\":[';
+    const plainKey = '"categoryData":[';
+    var start = html.indexOf(escapedKey);
+    var isEscaped = true;
+    var arrayStart = -1;
+    if (start != -1) {
+      arrayStart = start + escapedKey.length - 1;
+    } else {
+      start = html.indexOf(plainKey);
+      if (start == -1) {
+        throw Exception("未能从抖音页面提取到分类数据");
+      }
+      isEscaped = false;
+      arrayStart = start + plainKey.length - 1;
+    }
+
+    var snippet = html.substring(arrayStart);
+    if (isEscaped) {
+      snippet = snippet.replaceAll(r'\"', '"').replaceAll(r'\\', r'\');
+    }
+
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    var arrayEnd = -1;
+    for (var i = 0; i < snippet.length; i++) {
+      var ch = snippet.codeUnitAt(i);
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == 0x5C /* \ */) {
+          escaped = true;
+        } else if (ch == 0x22 /* " */) {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == 0x22 /* " */) {
+        inString = true;
+      } else if (ch == 0x5B /* [ */) {
+        depth++;
+      } else if (ch == 0x5D /* ] */) {
+        depth--;
+        if (depth == 0) {
+          arrayEnd = i;
+          break;
+        }
+      }
+    }
+    if (arrayEnd == -1) {
+      throw Exception("抖音分类数据 JSON 结构不完整");
+    }
+    return json.decode(snippet.substring(0, arrayEnd + 1)) as List<dynamic>;
   }
 
   @override

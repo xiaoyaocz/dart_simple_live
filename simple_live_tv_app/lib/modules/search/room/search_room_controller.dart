@@ -1,4 +1,5 @@
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get_rx/src/rx_types/rx_types.dart';
 import 'package:simple_live_tv_app/app/constant.dart';
 import 'package:simple_live_tv_app/app/controller/base_controller.dart';
@@ -33,7 +34,30 @@ class SearchRoomController extends BasePageController<LiveRoomItemExt> {
 
   @override
   Future<List<LiveRoomItemExt>> getData(int page, int pageSize) async {
+    if (site.id == Constant.kDouyin && page == 1) {
+      // 支持直接输入抖音房间号或 live.douyin.com 链接解析
+      var trimmed = keyword.trim();
+      var match = RegExp(r'live\.douyin\.com/(\d+)').firstMatch(trimmed);
+      var directId = match?.group(1) ??
+          (RegExp(r'^\d{6,20}$').hasMatch(trimmed) ? trimmed : null);
+      if (directId != null) {
+        var detail = await site.liveSite.getRoomDetail(roomId: directId);
+        return [
+          LiveRoomItemExt(
+            roomId: detail.roomId,
+            title: detail.title,
+            cover: detail.cover,
+            userName: detail.userName,
+            online: detail.online,
+          )
+        ];
+      }
+    }
+
     var result = await site.liveSite.searchRooms(keyword, page: page);
+    if (site.id == Constant.kDouyin && page == 1 && result.items.isEmpty) {
+      SmartDialog.showToast("抖音网页搜索已受限，请输入房间号或直播间链接，或前往热门/类目观看");
+    }
 
     return result.items
         .map((e) => LiveRoomItemExt(

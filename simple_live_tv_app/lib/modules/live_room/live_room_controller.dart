@@ -235,7 +235,22 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     setPlayer();
   }
 
+  Timer? _stallWatchdogTimer;
+  int _setPlayerSeq = 0;
+  Duration _lastCheckedPos = Duration.zero;
+  int _stalledSeconds = 0;
+  int _lastExoRenderedFrames = 0;
+  int _lastExoDroppedFrames = 0;
+
+  void _cancelWatchdogs() {
+    _stallWatchdogTimer?.cancel();
+    _stallWatchdogTimer = null;
+    _stalledSeconds = 0;
+  }
+
   void setPlayer() async {
+    final seq = ++_setPlayerSeq;
+    _cancelWatchdogs();
     currentLineInfo.value = "线路${currentLineIndex + 1}";
     errorMsg.value = "";
     final url = playUrls[currentLineIndex];
@@ -243,22 +258,113 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         AppSettingsController.instance.useExoPlayer.value &&
         url.toLowerCase().contains('.m3u8');
 
+    _lastCheckedPos = Duration.zero;
+    _stalledSeconds = 0;
+    _lastExoRenderedFrames = 0;
+    _lastExoDroppedFrames = 0;
+
     if (wantExo) {
-      await player.stop();
-      await openExoPlayer(url, playHeaders);
+      try {
+        await player.stop();
+      } catch (_) {}
+      try {
+        await openExoPlayer(url, playHeaders)
+            .timeout(PlayerPlaybackConfig.openTimeout);
+      } catch (e) {
+        if (seq != _setPlayerSeq || isClosed) return;
+        Log.d("ExoPlayer打开失败：$e");
+        _tryDowngradeQuality("当前画质无法播放");
+        return;
+      }
+      if (seq != _setPlayerSeq || isClosed) return;
     } else {
+      if (AppSettingsController.instance.useExoPlayer.value &&
+          !url.toLowerCase().contains('.m3u8')) {
+        Log.d("当前线路为FLV，自动使用media_kit");
+      }
       await disposeExoPlayer();
+      if (seq != _setPlayerSeq || isClosed) return;
       // 初始化播放器并设置 ao 参数
       await initializePlayer();
+      if (seq != _setPlayerSeq || isClosed) return;
       await player.open(
         Media(
           url,
           httpHeaders: playHeaders,
         ),
       );
+      if (seq != _setPlayerSeq || isClosed) return;
     }
 
+    // 仅检测网络正常但解码跟不上/不出画面的情况；网络缓冲中不计入异常
+    _stallWatchdogTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (seq != _setPlayerSeq || isClosed || !liveStatus.value) {
+        timer.cancel();
+        return;
+      }
+      if (usingExoPlayer.value) {
+        final curRendered = exoRenderedFrames.value;
+        final curDropped = exoDroppedFrames.value;
+        final framesDelta = curRendered - _lastExoRenderedFrames;
+        final droppedDelta = curDropped - _lastExoDroppedFrames;
+        _lastExoRenderedFrames = curRendered;
+        _lastExoDroppedFrames = curDropped;
+
+        if (exoIsBuffering.value || !exoIsPlaying.value) {
+          _stalledSeconds = 0;
+          return;
+        }
+
+        final sourceFps = exoSourceFps.value;
+        final minHealthyFps = sourceFps > 0 ? sourceFps * 0.4 : 5.0;
+        final decoderHealthy = exoFirstFrameRendered.value &&
+            framesDelta >= minHealthyFps &&
+            droppedDelta <= framesDelta;
+        if (decoderHealthy) {
+          _stalledSeconds = 0;
+        } else {
+          _stalledSeconds += 1;
+          if (_stalledSeconds >= PlayerPlaybackConfig.stallThresholdSeconds) {
+            Log.w(
+                "ExoPlayer解码性能不足(firstFrame=${exoFirstFrameRendered.value}, fps=${sourceFps.toStringAsFixed(1)}, framesDelta=$framesDelta, droppedDelta=$droppedDelta)，触发自动降级");
+            timer.cancel();
+            _tryDowngradeQuality("当前画质解码跟不上");
+          }
+        }
+        return;
+      }
+      if (player.state.buffering) {
+        _stalledSeconds = 0;
+        return;
+      }
+      final pos = player.state.position;
+      if (pos > _lastCheckedPos) {
+        _lastCheckedPos = pos;
+        _stalledSeconds = 0;
+      } else {
+        _stalledSeconds += 1;
+        if (_stalledSeconds >= PlayerPlaybackConfig.stallThresholdSeconds) {
+          timer.cancel();
+          _tryDowngradeQuality("当前画质解码异常或无画面");
+        }
+      }
+    });
+
     Log.d("播放链接(${wantExo ? 'ExoPlayer' : 'media_kit'})\r\n：$url");
+  }
+
+  void _tryDowngradeQuality(String reason) {
+    if (currentQuality >= 0 && currentQuality + 1 < qualites.length) {
+      currentQuality += 1;
+      final nextName = qualites[currentQuality].quality;
+      Log.w("$reason，自动降级清晰度至: $nextName");
+      SmartDialog.showToast("$reason，已自动切换至「$nextName」");
+      getPlayUrl();
+    } else if (currentLineIndex + 1 < playUrls.length) {
+      Log.w("$reason，已无更低清晰度，切换下一线路");
+      SmartDialog.showToast("$reason，正在切换线路");
+      changePlayLine(currentLineIndex + 1);
+    }
   }
 
   @override
@@ -289,11 +395,24 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   int mediaErrorRetryCount = 0;
   @override
   void mediaError(String error) async {
+    final lower = error.toLowerCase();
+    final isCodecOrExoError = usingExoPlayer.value &&
+        (lower.contains('decoder') ||
+            lower.contains('mediacodec') ||
+            lower.contains('exceeds') ||
+            lower.contains('format') ||
+            lower.contains('video'));
+    if (isCodecOrExoError &&
+        currentQuality >= 0 &&
+        currentQuality + 1 < qualites.length) {
+      _tryDowngradeQuality("当前画质解码失败");
+      return;
+    }
     if (mediaErrorRetryCount < 2) {
       Log.d("播放失败，尝试第${mediaErrorRetryCount + 1}次刷新");
       if (mediaErrorRetryCount == 1) {
         //延迟一秒再刷新
-        await Future.delayed(const Duration(seconds: 1));
+        await Future.delayed(PlayerPlaybackConfig.retryDelay);
       }
       mediaErrorRetryCount += 1;
       //刷新一次
@@ -375,6 +494,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       return;
     }
 
+    _cancelWatchdogs();
     rxSite.value = site;
     rxRoomId.value = roomId;
 

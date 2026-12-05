@@ -13,6 +13,20 @@ import 'package:simple_live_tv_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_tv_app/app/log.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+/// 播放器通用超时与重试参数配置（所有播放内核共用）
+class PlayerPlaybackConfig {
+  const PlayerPlaybackConfig._();
+
+  /// 打开流 / 初始化超时时间
+  static const Duration openTimeout = Duration(seconds: 6);
+
+  /// 连续无进展判定为解码卡顿/黑屏并自动降级画质的阈值（秒）
+  static const int stallThresholdSeconds = 5;
+
+  /// 单次播放错误/结束后的重试等待时间
+  static const Duration retryDelay = Duration(seconds: 1);
+}
+
 mixin PlayerMixin {
   GlobalKey<VideoState> globalPlayerKey = GlobalKey<VideoState>();
   GlobalKey globalDanmuKey = GlobalKey();

@@ -132,8 +132,7 @@ class LiveRoomPage extends GetView<LiveRoomController> {
           if (controller.usingExoPlayer.value) {
             final w = controller.exoWidth.value;
             final h = controller.exoHeight.value;
-            final videoAr = aspectRatio ??
-                ((w > 0 && h > 0) ? w / h : 16 / 9);
+            final videoAr = aspectRatio ?? ((w > 0 && h > 0) ? w / h : 16 / 9);
             return SizedBox.expand(
               child: ColoredBox(
                 color: Colors.black,

@@ -228,7 +228,8 @@ class HuyaSite implements LiveSite {
   Future<String> getPlayUrl(HuyaLineModel line, int bitRate) async {
     var antiCode = await getCndTokenInfoEx(line.streamName);
     antiCode = buildAntiCode(line.streamName, line.presenterUid, antiCode);
-    var url = '${line.line}/${line.streamName}.flv?${antiCode}&codec=264';
+    var ext = line.lineType == HuyaLineType.hls ? 'm3u8' : 'flv';
+    var url = '${line.line}/${line.streamName}.$ext?${antiCode}&codec=264';
     if (bitRate > 0) {
       url += "&ratio=$bitRate";
     }
@@ -368,6 +369,19 @@ class HuyaSite implements LiveSite {
           streamName: item["sStreamName"].toString(),
           cdnType: item["sCdnType"].toString(),
           presenterUid: roomInfo["topSid"]??0,
+        ));
+      }
+    }
+    for (var item in lines) {
+      if ((item["sHlsUrl"]?.toString() ?? "").isNotEmpty) {
+        huyaLines.add(HuyaLineModel(
+          line: item["sHlsUrl"].toString(),
+          lineType: HuyaLineType.hls,
+          flvAntiCode: item["sFlvAntiCode"].toString(),
+          hlsAntiCode: item["sHlsAntiCode"].toString(),
+          streamName: item["sStreamName"].toString(),
+          cdnType: item["sCdnType"].toString(),
+          presenterUid: roomInfo["topSid"] ?? 0,
         ));
       }
     }

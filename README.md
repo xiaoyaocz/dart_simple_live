@@ -121,6 +121,7 @@ TV 下载建议：
 - `SimpleLive-TV-armeabi-v7a-release.apk`：适合较老的 32 位安卓电视设备。
 - `SimpleLive-TV-x86_64-release.apk`：适合 Android Studio / AVD 模拟器等 `x86_64` 环境。
 - 如果不确定设备架构，优先看系统信息里的 `arm64-v8a / armeabi-v7a / x86_64`，不要盲下“最新版”。
+- 盒子能不能装、哪些老型号因系统版本过低无法安装：[电视盒子兼容性清单.md](电视盒子兼容性清单.md)
 
 ## 实时字幕
 

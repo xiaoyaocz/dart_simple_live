@@ -112,4 +112,17 @@ jobs:
           fail_on_unmatched_files: false
           files: ${{ steps.apk_asset.outputs.asset_path }}
 
+      # 保留自动生成的更新日志，在正文末尾追加设备兼容性说明
+      - name: Append compatibility note
+        if: ${{ inputs.upload_release && steps.ref_info.outputs.is_tag == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.ref_info.outputs.ref_name }}"
+          existing="$(gh release view "$tag" --json body -q .body)"
+          gh release edit "$tag" --notes "$existing
+
+          ---
+          **设备兼容性**：最低要求 Android 7.0（API 24）。Android 6.0 及以下的老盒子、运营商定制盒无法安装，详见[电视盒子兼容性清单](https://github.com/June6699/dart_simple_live/blob/master/电视盒子兼容性清单.md)。"
+
       - run: echo "Android job status is ${{ job.status }}."

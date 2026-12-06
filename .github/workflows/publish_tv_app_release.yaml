@@ -117,7 +117,12 @@ jobs:
         with:
           tag_name: ${{ steps.ref_info.outputs.ref_name }}
           name: ${{ steps.ref_info.outputs.ref_name }}
-          body: "# Android TV \n${{ fromJson(steps.version.outputs.content).version_desc }}"
+          body: |
+            # Android TV
+            ${{ fromJson(steps.version.outputs.content).version_desc }}
+
+            ---
+            **设备兼容性**：最低要求 Android 7.0（API 24）。Android 6.0 及以下的老盒子、运营商定制盒无法安装，详见[电视盒子兼容性清单](https://github.com/June6699/dart_simple_live/blob/master/电视盒子兼容性清单.md)。
           prerelease: ${{ fromJson(steps.version.outputs.content).prerelease || contains(steps.ref_info.outputs.ref_name, 'pre') || contains(steps.ref_info.outputs.ref_name, 'next') || contains(steps.ref_info.outputs.ref_name, 'local') }}
           token: ${{ github.token }}
           files: |

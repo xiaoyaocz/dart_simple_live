@@ -98,7 +98,7 @@ mixin PlayerMixin {
       hardwareDecoder: settings.videoHardwareDecoder.value,
       audioOutput: settings.customPlayerOutput.value
           ? settings.audioOutputDriver.value
-          : (isWindowsPlayback ? settings.windowsAudioOutput.value : ''),
+          : '',
     );
 
     PooledPlayerEntry createEntry() {
@@ -373,14 +373,6 @@ mixin PlayerMixin {
         await pp.setProperty('video-sync', 'audio');
         // 保留音频变速防变调，配合稳态画质参数。
         await pp.setProperty('audio-pitch-correction', 'yes');
-        await WindowsVideoQuality.applyAudioCoexistence(
-          pp,
-          enabled: settings.windowsAudioCoexistence.value,
-        );
-        if (!settings.customPlayerOutput.value &&
-            settings.windowsAudioOutput.value == 'openal') {
-          await pp.setProperty('ao', 'openal');
-        }
       } else if (isMobilePlayback) {
         if (isAndroidPlayback) await pp.setProperty('http-proxy', '');
         await MobileVideoQuality.applyBaseProperties(
@@ -1546,7 +1538,6 @@ class PlayerController extends BaseController
   NativeRefreshController? _nativeRefresh;
   StreamSubscription<Tracks>? _sourceTracks;
   Worker? _superResWorker;
-  Worker? _audioCoexistenceWorker;
 
   double get nativeDisplayHz => _nativeRefresh?.displayHz.value ?? 0;
 
@@ -1584,23 +1575,6 @@ class PlayerController extends BaseController
             })());
           }
         });
-        _audioCoexistenceWorker = ever<bool>(
-          settings.windowsAudioCoexistence,
-          (_) {
-            if (!_playerClosing &&
-                hasInitializedPlayer &&
-                player.platform is NativePlayer) {
-              unawaited((() async {
-                try {
-                  await WindowsVideoQuality.applyAudioCoexistence(
-                    player.platform as NativePlayer,
-                    enabled: settings.windowsAudioCoexistence.value,
-                  );
-                } catch (_) {}
-              })());
-            }
-          },
-        );
       }
     }
     _bufferingSubscription = player.stream.buffering.listen(mediaBuffering);
@@ -1668,8 +1642,6 @@ class PlayerController extends BaseController
     _sourceTracks?.cancel();
     _superResWorker?.dispose();
     _superResWorker = null;
-    _audioCoexistenceWorker?.dispose();
-    _audioCoexistenceWorker = null;
     cancelWindowsVideoOutputSync();
     final refresh = _nativeRefresh;
     _nativeRefresh = null;

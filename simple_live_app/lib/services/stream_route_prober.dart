@@ -103,7 +103,8 @@ class StreamRouteProber {
       final watch = Stopwatch()..start();
       unawaited(() async {
         try {
-          final status = await _probeRequest(uri, headers, timeout);
+          final status =
+              await _probeRequest(uri, headers, timeout).timeout(timeout);
           watch.stop();
           if (status != null && status >= 200 && status < 400) {
             onRttSample?.call(watch.elapsed);
@@ -197,20 +198,38 @@ class StreamRouteProber {
     Duration timeout,
   ) async {
     final client = _ensureSharedClient(timeout);
-    final request = await client.getUrl(uri).timeout(timeout);
-    request.followRedirects = true;
-    request.maxRedirects = 3;
-    if (headers != null) {
-      headers.forEach((key, value) {
-        if (key.toLowerCase() != 'range') {
-          request.headers.set(key, value);
-        }
-      });
+    HttpClientRequest? request;
+    try {
+      request = await client.getUrl(uri).timeout(timeout);
+      request.followRedirects = true;
+      request.maxRedirects = 3;
+      if (headers != null) {
+        headers.forEach((key, value) {
+          final lower = key.toLowerCase();
+          if (lower != 'range' && lower != 'connection') {
+            request!.headers.set(key, value);
+          }
+        });
+      }
+      // 禁止复用长流连接，拿到响应头即立刻断开，绝不 drain 直播正文。
+      request.headers.set(HttpHeaders.connectionHeader, 'close');
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+      final response = await request.close().timeout(timeout);
+      final status = response.statusCode;
+      try {
+        final socket = await response.detachSocket();
+        socket.destroy();
+      } catch (_) {
+        try {
+          request.abort();
+        } catch (_) {}
+      }
+      return status;
+    } catch (_) {
+      try {
+        request?.abort();
+      } catch (_) {}
+      rethrow;
     }
-    // 仅探测首字节/响应头，避免服务端持续推送直播流正文
-    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
-    final response = await request.close().timeout(timeout);
-    await response.drain<void>().catchError((Object _) {});
-    return response.statusCode;
   }
 }

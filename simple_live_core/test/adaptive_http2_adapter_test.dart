@@ -200,4 +200,67 @@ void main() {
     expect(adapter.isHostDowngraded('live.douyin.com'), isFalse);
     adapter.close(force: true);
   });
+
+  test('receiveTimeout 触发 HTTP/2 短期降级并立即回退 HTTP/1.1', () async {
+    final h1 = _FakeAdapter();
+    final h2 = _FakeAdapter()
+      ..handler = (options) async {
+        throw DioException.receiveTimeout(
+          timeout: const Duration(seconds: 2),
+          requestOptions: options,
+        );
+      };
+    final adapter = AdaptiveHttp2Adapter(
+      http1Adapter: h1,
+      http2Adapter: h2,
+    );
+    final dio = Dio()..httpClientAdapter = adapter;
+
+    await dio.get('https://www.douyu.com/betard/timeout1');
+    expect(adapter.isHostDowngraded('www.douyu.com'), isTrue);
+    expect(h1.requests.length, 1);
+
+    h2.requests.clear();
+    await dio.get('https://www.douyu.com/betard/timeout2');
+    expect(h2.requests, isEmpty);
+    expect(h1.requests.length, 2);
+    adapter.close(force: true);
+  });
+
+  test('cancelFuture 可立即中断未响应取消的 HTTP/2 请求且不误降级主机', () async {
+    final h1 = _FakeAdapter();
+    final h2Completer = Completer<ResponseBody>();
+    final h2 = _FakeAdapter()..handler = (_) => h2Completer.future;
+    final adapter = AdaptiveHttp2Adapter(
+      http1Adapter: h1,
+      http2Adapter: h2,
+    );
+    final dio = Dio()..httpClientAdapter = adapter;
+    final cancelToken = CancelToken();
+
+    final future = dio.get(
+      'https://api.live.bilibili.com/slow',
+      cancelToken: cancelToken,
+    );
+    await Future<void>.delayed(Duration.zero);
+    cancelToken.cancel('aborted');
+
+    await expectLater(
+      future,
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.type,
+          'type',
+          DioExceptionType.cancel,
+        ),
+      ),
+    );
+    expect(adapter.isHostDowngraded('api.live.bilibili.com'), isFalse);
+    expect(h1.requests, isEmpty);
+
+    // 迟到响应到达也不产生未捕获异常。
+    h2Completer.complete(ResponseBody.fromString('{}', 200));
+    await Future<void>.delayed(Duration.zero);
+    adapter.close(force: true);
+  });
 }

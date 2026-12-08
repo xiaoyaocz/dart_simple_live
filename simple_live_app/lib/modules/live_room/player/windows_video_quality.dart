@@ -97,24 +97,6 @@ class WindowsVideoQuality {
       (path != null && path.isNotEmpty) ? path : '',
     );
   }
-  static const String coexistenceVolumeGainDb = '-6';
-  static const String coexistenceAudioFilter =
-      'lavfi=[alimiter=limit=0.891:attack=5:release=50:level=disabled]';
-
-  static Future<void> applyAudioCoexistence(
-    NativePlayer native, {
-    required bool enabled,
-  }) async {
-    await native.setProperty('audio-exclusive', 'no');
-    await native.setProperty(
-      'volume-gain',
-      enabled ? coexistenceVolumeGainDb : '0',
-    );
-    await native.setProperty(
-      'af',
-      enabled ? coexistenceAudioFilter : '',
-    );
-  }
 
   static const Map<String, String> baseProperties = <String, String>{
     'audio-exclusive': 'no',

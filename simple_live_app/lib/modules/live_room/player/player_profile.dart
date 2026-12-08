@@ -168,6 +168,7 @@ class PlayerProfile {
       phase == PlayerBufferPhase.firstFrame ? '0.5' : '0';
 
   Map<String, String> toMpvProperties() => <String, String>{
+        'ytdl': 'no',
         'cache-on-disk': 'no',
         'cache-secs': '$cacheSecs',
         'demuxer-max-bytes': '$demuxerMaxBytes',

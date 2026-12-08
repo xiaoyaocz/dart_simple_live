@@ -1268,6 +1268,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void loadData({bool reusePrefetch = false}) async {
     resetFollowShortcut();
     if (_roomClosed) return;
+    _sessionHadPlayback = false;
+    _recoveryStableStart = null;
     _danmakuThrottle.reset();
     _syncDanmakuTierLimits();
     _resetMobileDropState();
@@ -1675,13 +1677,14 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void changePlayLine(int index) {
     if (roomOffline.value) return;
     if (index < 0 || index >= playUrls.length) return;
+    final preserveFrame = firstFrameRendered.value;
     _playback.bufferingTimer?.cancel();
     _playback.waitingForNetwork = false;
     _playback.resetRecoveryBackoff();
     currentLineIndex = index;
     //重置错误次数
     mediaErrorRetryCount = 0;
-    setPlayer();
+    setPlayer(preserveLastFrame: preserveFrame);
   }
 
   Future<void> _probeStartupBackup(int request, List<String> urls,
@@ -1711,10 +1714,11 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           ? PlayerBufferPhase.firstFrame
           : PlayerBufferPhase.startup;
 
-  Future<void> setPlayer() async {
+  Future<void> setPlayer({bool preserveLastFrame = false}) async {
     if (roomOffline.value) return;
     if (currentLineIndex < 0 || currentLineIndex >= playUrls.length) return;
     final shadowSwitch = _isShadowLineSwitch;
+    final keepFrame = shadowSwitch || preserveLastFrame;
     if (site.id != Constant.kDouyin) _playback.cancelWatchdogs();
     currentLineInfo.value = "线路${currentLineIndex + 1}";
     errorMsg.value = "";
@@ -1736,10 +1740,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           url = url.replaceAll('http://', 'https://');
         }
         hasPlayed.value = false;
-        if (!shadowSwitch) {
+        if (!keepFrame) {
           firstFrameRendered.value = false;
         }
-        _douyinRecoveryProgress = null;
+        _recoveryStableStart = null;
         playbackDiagnostics?.reset();
         _nativeDropGuard.reset();
         _windowsDropGuard.reset();
@@ -1774,18 +1778,27 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         final native = await _prepareNativePlaybackEvents();
         if (!isCurrent()) return;
         final revision = _playback.openRevision;
-        final videoOutputWatch = Stopwatch()..start();
-        if (site.id == Constant.kDouyin) {
-          _playback.startupProgressTimer = Timer(const Duration(seconds: 7), () {
-            _playback.startupProgressTimer = null;
-            if (!isCurrent() || hasPlayed.value || _pauseBackgroundRecovery) return;
-            unawaited(_recoverPlayback(
-              error: '抖音线路起播超时',
-              startup: true,
-              nativeTerminal: true,
-            ));
-          });
+        if (native != null && _nativePlaybackEvents != null) {
+          int? prevEntryId;
+          try {
+            prevEntryId = int.tryParse(await native.getProperty('playlist/0/id'));
+          } catch (_) {}
+          if (!isCurrent()) return;
+          _nativePlaybackEvents?.beginOpen(revision, ignoreEntryId: prevEntryId);
         }
+        final videoOutputWatch = Stopwatch()..start();
+        final startupTimeout = site.id == Constant.kDouyin
+            ? const Duration(seconds: 7)
+            : Duration(seconds: playUrls.length > 1 ? 10 : 15);
+        _playback.startupProgressTimer = Timer(startupTimeout, () {
+          _playback.startupProgressTimer = null;
+          if (!isCurrent() || hasPlayed.value || _pauseBackgroundRecovery) return;
+          unawaited(_recoverPlayback(
+            error: '${site.name}线路起播超时',
+            startup: true,
+            nativeTerminal: true,
+          ));
+        });
         await player.open(Media(url, httpHeaders: headers));
         if (native != null &&
             isCurrent() &&
@@ -1806,24 +1819,31 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         if (native != null && isCurrent()) {
           try {
             final entry = int.tryParse(await native.getProperty('playlist/0/id'));
-            if (entry != null && isCurrent()) {
+            if (!isCurrent()) return;
+            if (entry != null) {
               _nativePlaybackEvents?.track(revision, entry);
+            } else {
+              _nativePlaybackEvents?.finishOpenWithoutEntry(revision);
             }
           } catch (e) {
+            _nativePlaybackEvents?.finishOpenWithoutEntry(revision);
             Log.d('读取播放条目失败：${e.runtimeType}');
           }
         }
       } catch (e) {
         if (!isCurrent()) return;
+        Log.logPrint(e);
         if (site.id == Constant.kDouyin) {
-          Log.logPrint(e);
           _checkPlaybackFailure(error: '抖音线路打开失败', nativeTerminal: true);
           return;
         }
         if (await _confirmRoomOffline(request)) return;
         if (!isCurrent()) return;
-        Log.logPrint(e);
-        errorMsg.value = "播放失败";
+        _checkPlaybackFailure(
+          error: '${site.name}线路打开失败',
+          startup: !hasPlayed.value,
+          nativeTerminal: true,
+        );
       }
     });
   }
@@ -1871,6 +1891,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       if (native is! NativePlayer) return null;
       final handle = await native.handle;
       if (_roomClosed || handle == 0) return null;
+      if (_nativePlaybackEvents?.isDisposed ?? false) {
+        _nativePlaybackEvents = null;
+      }
       _nativePlaybackEvents ??= NativePlaybackEvents(handle, (revision, error) {
         if (revision == _playback.openRevision) {
           _checkPlaybackFailure(error: 'libmpv ($error)', nativeTerminal: true);
@@ -1889,14 +1912,22 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   }
 
   int mediaErrorRetryCount = 0;
-  Duration? _douyinRecoveryProgress;
+  Duration? _recoveryStableStart;
+  bool _sessionHadPlayback = false;
   @override
   void mediaError(String error) {
-    if (_nativePlaybackEvents?.tracking ?? false) return;
-    _checkPlaybackFailure(error: error);
+    final isFatalOpenError = error.startsWith('Failed to open ');
+    if ((_nativePlaybackEvents?.tracking ?? false) && !isFatalOpenError) {
+      return;
+    }
+    _checkPlaybackFailure(error: error, nativeTerminal: isFatalOpenError);
   }
 
-  void _checkPlaybackFailure({String? error, bool nativeTerminal = false}) {
+  void _checkPlaybackFailure({
+    String? error,
+    bool startup = false,
+    bool nativeTerminal = false,
+  }) {
     if (_pauseBackgroundRecovery) {
       _pendingForegroundRecovery = true;
       return;
@@ -1934,7 +1965,11 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       }
       // 结束通知可能属于上一条流，只有当前流也结束时才恢复。
       if (error == null && !state.completed) return;
-      _recoverPlayback(error: error, nativeTerminal: nativeTerminal);
+      _recoverPlayback(
+        error: error,
+        startup: startup,
+        nativeTerminal: nativeTerminal,
+      );
     });
   }
 
@@ -2007,11 +2042,14 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _playback.bufferingTimer?.cancel();
     try {
       if (site.id == Constant.kDouyin && stillStalled()) {
-        if (currentLineIndex + 1 < playUrls.length) {
+        final shouldRefreshEarly =
+            _sessionHadPlayback && currentLineIndex >= 1;
+        if (!shouldRefreshEarly && currentLineIndex + 1 < playUrls.length) {
           _playback.consecutiveRecoveryFailures++;
-          PlaybackRouteHistory.instance.failure(site.id, _routeQuality, playUrls[originalLine]);
+          PlaybackRouteHistory.instance.failure(
+              site.id, _routeQuality, playUrls[originalLine]);
           currentLineIndex++;
-          await setPlayer();
+          await setPlayer(preserveLastFrame: firstFrameRendered.value);
           return;
         }
         if (mediaErrorRetryCount == 0 &&
@@ -2019,6 +2057,14 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
             detail.value != null) {
           _playback.consecutiveRecoveryFailures++;
           await _recoverDouyinRoutes(stillStalled);
+          return;
+        }
+        if (currentLineIndex + 1 < playUrls.length) {
+          _playback.consecutiveRecoveryFailures++;
+          PlaybackRouteHistory.instance.failure(
+              site.id, _routeQuality, playUrls[originalLine]);
+          currentLineIndex++;
+          await setPlayer(preserveLastFrame: firstFrameRendered.value);
           return;
         }
       }
@@ -2038,7 +2084,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       if (startup && !hasPlayed.value && currentLineIndex + 1 < playUrls.length) {
         currentLineIndex++;
         mediaErrorRetryCount = 0;
-        await setPlayer();
+        await setPlayer(preserveLastFrame: firstFrameRendered.value);
         return;
       }
       final canRefreshPlayUrl = site.id == Constant.kHuya ||
@@ -2095,10 +2141,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       if (currentLineIndex + 1 < playUrls.length) {
         currentLineIndex++;
         mediaErrorRetryCount = 0;
-        await setPlayer();
+        await setPlayer(preserveLastFrame: firstFrameRendered.value);
       } else if (mediaErrorRetryCount < 2) {
         mediaErrorRetryCount++;
-        await setPlayer();
+        await setPlayer(preserveLastFrame: firstFrameRendered.value);
       } else if (_strictDouyinQuality) {
         errorMsg.value = '「$_requestedQuality」线路均无法播放，请刷新或手动切换画质';
       } else if (error == null) {
@@ -2167,7 +2213,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           _updatePlayingQuality(fresh, freshQuality);
           currentLineIndex = 0;
           mediaErrorRetryCount++;
-          await setPlayer();
+          await setPlayer(preserveLastFrame: firstFrameRendered.value);
           return;
         }
         break;
@@ -2182,7 +2228,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     }
     if (!stillStalled()) return;
     mediaErrorRetryCount++;
-    await setPlayer();
+    await setPlayer(preserveLastFrame: firstFrameRendered.value);
   }
 
   void _scheduleSteadyBufferTimer(int request, int revision) {
@@ -2222,6 +2268,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   void mediaPosition(Duration position) {
     super.mediaPosition(position);
     if (position > Duration.zero) {
+      _sessionHadPlayback = true;
       _playback.startupProbeTimer?.cancel();
       if (!firstFrameRendered.value) {
         firstFrameRendered.value = true;
@@ -2229,11 +2276,13 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       _traceSession?.mark('position');
       _traceSession?.mark('firstFrame');
     }
-    if (site.id == Constant.kDouyin && mediaErrorRetryCount > 0 &&
-        position > Duration.zero && !player.state.buffering) {
-      final start = _douyinRecoveryProgress ??= position;
+    if (mediaErrorRetryCount > 0 &&
+        position > Duration.zero &&
+        !player.state.buffering) {
+      final start = _recoveryStableStart ??= position;
       if (position - start >= const Duration(seconds: 10)) {
         mediaErrorRetryCount = 0;
+        _recoveryStableStart = null;
       }
     }
     if (position > Duration.zero && _lineWatch.isRunning && !_roomClosed &&
@@ -3433,6 +3482,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _lineWatch.stop();
     _playback.advance();
     _nativePlaybackEvents?.reset();
+    _sessionHadPlayback = false;
+    _recoveryStableStart = null;
     _emoticons?.dispose();
     _emoticons = null;
     // The next identity must never expose the previous canonical send target

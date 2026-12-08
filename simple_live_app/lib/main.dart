@@ -65,7 +65,9 @@ void main() async {
   final imageCache = PaintingBinding.instance.imageCache;
   imageCache.maximumSize = 500;
   imageCache.maximumSizeBytes = 64 << 20;
-  core_http.HttpClient.instance.enableHttp2();
+  core_http.HttpClient.instance.enableHttp2(
+    http2Hosts: core_http.kDefaultHttp2Hosts.difference(const {'live.douyin.com'}),
+  );
   await Future.wait<void>([
     migrateData(),
     initWindow(),

@@ -27,8 +27,6 @@ void main() {
     expect(settings.qualityLevelCellular.value, 2);
     expect(settings.preferNativeFrameRate.value, isFalse);
     expect(settings.windowsSuperResolution.value, isTrue);
-    expect(settings.windowsAudioCoexistence.value, isTrue);
-    expect(settings.windowsAudioOutput.value, 'auto');
     expect(settings.webDavWifiOnly.value, isFalse);
     expect(settings.backgroundPauseDanmaku.value, isTrue);
     expect(settings.autoRotateFullScreen.value, isFalse);
@@ -72,18 +70,6 @@ void main() {
     settings.setWindowsSuperResolution(false);
     expect(storage.getValue(LocalStorageService.kWindowsSuperResolution, true),
         isFalse);
-
-    settings.setWindowsAudioCoexistence(false);
-    expect(storage.getValue(LocalStorageService.kWindowsAudioCoexistence, true),
-        isFalse);
-
-    settings.setWindowsAudioOutput('openal');
-    expect(storage.getValue(LocalStorageService.kWindowsAudioOutput, 'auto'),
-        'openal');
-    settings.setWindowsAudioOutput('invalid');
-    expect(settings.windowsAudioOutput.value, 'auto');
-    expect(storage.getValue(LocalStorageService.kWindowsAudioOutput, 'openal'),
-        'auto');
 
     settings.setWeakNetworkAutoDowngrade(true);
     expect(

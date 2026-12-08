@@ -183,6 +183,7 @@ class AdaptiveHttp2Adapter implements HttpClientAdapter {
 
   bool _shouldDowngradeHost(Object error) {
     if (error is DioH2NotSupportedException ||
+        error is TimeoutException ||
         error is HandshakeException ||
         error is TlsException ||
         error is TransportException ||
@@ -191,11 +192,21 @@ class AdaptiveHttp2Adapter implements HttpClientAdapter {
       return true;
     }
     if (error is DioException) {
-      return error.type == DioExceptionType.connectionError ||
+      return error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.sendTimeout ||
+          error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.connectionError ||
           error.type == DioExceptionType.badCertificate ||
           error.type == DioExceptionType.unknown;
     }
     return false;
+  }
+
+  void _resetHttp2AdapterIfOwned() {
+    if (!_ownsHttp2) return;
+    final oldH2 = _http2Adapter;
+    _http2Adapter = _createDefaultHttp2Adapter();
+    oldH2.close(force: true);
   }
 
   void _recordDowngrade(String host, Object error) {
@@ -226,6 +237,59 @@ class AdaptiveHttp2Adapter implements HttpClientAdapter {
     oldH2.close(force: true);
   }
 
+  Future<ResponseBody> _fetchHttp2WithCancel(
+    RequestOptions options,
+    RequestOptions h2Options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    final fetchFuture = _http2Adapter.fetch(
+      h2Options,
+      requestStream,
+      cancelFuture,
+    );
+    if (cancelFuture == null) return fetchFuture;
+
+    final completer = Completer<ResponseBody>();
+    fetchFuture.then(
+      (body) {
+        if (!completer.isCompleted) {
+          completer.complete(body);
+        } else {
+          unawaited(body.stream.listen((_) {}, onError: (_) {}).cancel());
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      },
+    );
+    cancelFuture.then<void>(
+      (_) {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            DioException.requestCancelled(
+              requestOptions: options,
+              reason: 'cancelled',
+            ),
+          );
+        }
+      },
+      onError: (_) {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            DioException.requestCancelled(
+              requestOptions: options,
+              reason: 'cancelled',
+            ),
+          );
+        }
+      },
+    );
+    return completer.future;
+  }
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -239,7 +303,8 @@ class AdaptiveHttp2Adapter implements HttpClientAdapter {
 
     final h2Options = sanitizeHttp2Options(options);
     try {
-      final response = await _http2Adapter.fetch(
+      final response = await _fetchHttp2WithCancel(
+        options,
         h2Options,
         requestStream,
         cancelFuture,
@@ -252,6 +317,7 @@ class AdaptiveHttp2Adapter implements HttpClientAdapter {
         rethrow;
       }
       _recordDowngrade(uri.host, error);
+      _resetHttp2AdapterIfOwned();
       if (requestStream != null) {
         rethrow;
       }

@@ -125,15 +125,10 @@ void main() {
       expect(native.properties['deband-range'], '16');
       expect(native.properties['deband-grain'], '12');
       expect(native.properties['glsl-shaders'], 'C:/shaders/FSRCNNX.glsl');
+      expect(native.properties['ytdl'], 'no');
       expect(native.properties['audio-exclusive'], 'no');
-      expect(
-        native.properties['volume-gain'],
-        WindowsVideoQuality.coexistenceVolumeGainDb,
-      );
-      expect(
-        native.properties['af'],
-        WindowsVideoQuality.coexistenceAudioFilter,
-      );
+      expect(native.properties.containsKey('volume-gain'), isFalse);
+      expect(native.properties.containsKey('af'), isFalse);
       expect(native.properties.containsKey('ao'), isFalse);
     }
     expect(native.properties.containsKey('fps'), isFalse);
@@ -296,41 +291,41 @@ void main() {
       expect(native.properties['demuxer-max-back-bytes'], '0');
       expect(native.properties['cache-pause-wait'], '1.0');
       expect(native.properties.containsKey('glsl-shaders'), isFalse);
+      expect(native.properties['ytdl'], 'no');
       expect(native.properties['audio-exclusive'], 'no');
-      expect(
-        native.properties['volume-gain'],
-        WindowsVideoQuality.coexistenceVolumeGainDb,
-      );
-      expect(
-        native.properties['af'],
-        WindowsVideoQuality.coexistenceAudioFilter,
-      );
+      expect(native.properties.containsKey('volume-gain'), isFalse);
+      expect(native.properties.containsKey('af'), isFalse);
       expect(native.properties.containsKey('ao'), isFalse);
     }
   });
 
-  test('Windows 可关闭音频共存降音且选择 OpenAL 时对单房与多画面生效', () async {
+  test('Windows 默认使用 WASAPI 共享音频，不注入音量压低滤镜或覆盖 ao', () async {
     if (!Platform.isWindows) return;
-    final settings = AppSettingsController.instance;
-    settings.windowsAudioCoexistence.value = false;
-    settings.windowsAudioOutput.value = 'openal';
 
     final controller = _Harness();
     await controller.initializePlayer();
     final native = controller.player.platform as _Native;
     expect(native.properties['audio-exclusive'], 'no');
-    expect(native.properties['volume-gain'], '0');
-    expect(native.properties['af'], '');
-    expect(native.properties['ao'], 'openal');
+    expect(native.properties['audio-buffer'], '0.5');
+    expect(native.properties['audio-resample-cutoff'], '0.96');
+    expect(native.properties['audio-pitch-correction'], 'yes');
+    expect(native.properties['ytdl'], 'no');
+    expect(native.properties.containsKey('volume-gain'), isFalse);
+    expect(native.properties.containsKey('af'), isFalse);
+    expect(native.properties.containsKey('ao'), isFalse);
 
     final runtime = MultiViewTileRuntime(0);
     final fake = _Player();
     await runtime.configurePlayerForTest(fake);
     final multiNative = fake.platform as _Native;
     expect(multiNative.properties['audio-exclusive'], 'no');
-    expect(multiNative.properties['volume-gain'], '0');
-    expect(multiNative.properties['af'], '');
-    expect(multiNative.properties['ao'], 'openal');
+    expect(multiNative.properties['audio-buffer'], '0.5');
+    expect(multiNative.properties['audio-resample-cutoff'], '0.96');
+    expect(multiNative.properties['audio-pitch-correction'], 'yes');
+    expect(multiNative.properties['ytdl'], 'no');
+    expect(multiNative.properties.containsKey('volume-gain'), isFalse);
+    expect(multiNative.properties.containsKey('af'), isFalse);
+    expect(multiNative.properties.containsKey('ao'), isFalse);
   });
 
   test('Android 端直连并对齐 Windows 均衡起播，保留移动端渲染和缓冲保护',

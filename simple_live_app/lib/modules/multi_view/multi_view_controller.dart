@@ -97,14 +97,6 @@ class MultiViewTileRuntime {
         if (isWindowsPlayback) {
           await platform.setProperty('http-proxy', '');
           await WindowsVideoQuality.applyBaseProperties(platform);
-          await WindowsVideoQuality.applyAudioCoexistence(
-            platform,
-            enabled: settings.windowsAudioCoexistence.value,
-          );
-          if (!settings.customPlayerOutput.value &&
-              settings.windowsAudioOutput.value == 'openal') {
-            await platform.setProperty('ao', 'openal');
-          }
         } else if (isMobilePlayback) {
           if (isAndroidPlayback) await platform.setProperty('http-proxy', '');
           await MobileVideoQuality.applyBaseProperties(
@@ -192,7 +184,6 @@ class MultiViewController extends GetxController {
   final RxBool fullScreen = false.obs;
   final RxString volumeHintText = ''.obs;
   Timer? _volumeHintTimer;
-  Worker? _audioCoexistenceWorker;
   bool _togglingFullScreen = false;
   bool _openingSingleRoom = false;
   bool _closed = false;
@@ -203,23 +194,6 @@ class MultiViewController extends GetxController {
     if (Get.isRegistered<FollowService>() &&
         FollowService.instance.followList.isEmpty) {
       unawaited(FollowService.instance.loadData());
-    }
-    if (Platform.isWindows) {
-      _audioCoexistenceWorker = ever<bool>(
-        AppSettingsController.instance.windowsAudioCoexistence,
-        (enabled) {
-          if (_closed) return;
-          for (final tile in tiles) {
-            final platform = tile.player?.platform;
-            if (platform is NativePlayer) {
-              unawaited(WindowsVideoQuality.applyAudioCoexistence(
-                platform,
-                enabled: enabled,
-              ));
-            }
-          }
-        },
-      );
     }
   }
 
@@ -430,6 +404,7 @@ class MultiViewController extends GetxController {
     int index,
     MultiViewRoomRef ref, {
     bool resetRetryCount = true,
+    bool forceRefresh = false,
   }) async {
     final tile = tiles[index];
     final site = Sites.allSites[ref.siteId];
@@ -449,7 +424,9 @@ class MultiViewController extends GetxController {
     tile.errorMsg.value = '';
     try {
       final (roomDetail, _) = await (
-        site.liveSite.getRoomDetail(roomId: ref.roomId),
+        forceRefresh
+            ? site.liveSite.refreshRoomDetail(roomId: ref.roomId)
+            : site.liveSite.getRoomDetail(roomId: ref.roomId),
         tile.ensurePlayer(),
       ).wait;
       if (_closed || gen != tile.generation) return;
@@ -513,17 +490,22 @@ class MultiViewController extends GetxController {
     unawaited(tile.completedSub?.cancel());
     tile.retryTimer?.cancel();
     tile.retryTimer = null;
-    tile.errorSub = player.stream.error.listen((_) {
-      _scheduleTileRecovery(tile, gen);
+    tile.errorSub = player.stream.error.listen((event) {
+      if (event.contains('no sound.')) return;
+      _scheduleTileRecovery(tile, gen, fromCompleted: false);
     });
     tile.completedSub = player.stream.completed.listen((completed) {
       if (completed) {
-        _scheduleTileRecovery(tile, gen);
+        _scheduleTileRecovery(tile, gen, fromCompleted: true);
       }
     });
   }
 
-  void _scheduleTileRecovery(MultiViewTileRuntime tile, int gen) {
+  void _scheduleTileRecovery(
+    MultiViewTileRuntime tile,
+    int gen, {
+    required bool fromCompleted,
+  }) {
     if (_closed ||
         gen != tile.generation ||
         tile.player == null ||
@@ -538,16 +520,29 @@ class MultiViewController extends GetxController {
       tile.errorMsg.value = '播放中断，请点击刷新重试';
       return;
     }
+    final startPos = tile.player?.state.position ?? Duration.zero;
     tile.retryCount++;
     tile.retryTimer = Timer(const Duration(seconds: 2), () {
       tile.retryTimer = null;
+      final player = tile.player;
       if (_closed ||
           gen != tile.generation ||
-          tile.player == null ||
+          player == null ||
           tile.offline.value) {
         return;
       }
-      unawaited(_loadTile(tile.index, ref, resetRetryCount: false));
+      final state = player.state;
+      if (state.position > startPos ||
+          (!fromCompleted &&
+              state.playing &&
+              !state.buffering &&
+              !state.completed)) {
+        tile.retryCount = (tile.retryCount - 1).clamp(0, 2);
+        return;
+      }
+      unawaited(
+        _loadTile(tile.index, ref, resetRetryCount: false, forceRefresh: true),
+      );
     });
   }
 
@@ -610,8 +605,6 @@ class MultiViewController extends GetxController {
   void onClose() {
     _closed = true;
     _volumeHintTimer?.cancel();
-    _audioCoexistenceWorker?.dispose();
-    _audioCoexistenceWorker = null;
     if (Platform.isWindows && fullScreen.value) {
       unawaited(DesktopWindowMode.setFullScreen(false));
     }

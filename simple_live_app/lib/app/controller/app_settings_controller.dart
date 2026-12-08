@@ -140,11 +140,6 @@ class AppSettingsController extends GetxController {
 
     windowsSuperResolution.value = LocalStorageService.instance
         .getValue(LocalStorageService.kWindowsSuperResolution, true);
-    windowsAudioCoexistence.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kWindowsAudioCoexistence, true);
-    final savedWinAudio = LocalStorageService.instance
-        .getValue(LocalStorageService.kWindowsAudioOutput, 'auto');
-    windowsAudioOutput.value = savedWinAudio == 'openal' ? 'openal' : 'auto';
 
     backgroundPauseDanmaku.value = LocalStorageService.instance
         .getValue(LocalStorageService.kBackgroundPauseDanmaku, true);
@@ -350,23 +345,6 @@ class AppSettingsController extends GetxController {
     windowsSuperResolution.value = e;
     LocalStorageService.instance
         .setValue(LocalStorageService.kWindowsSuperResolution, e);
-  }
-
-  /// Windows 防止压低其他软件音量（共享混音余量 + 瞬时峰值限制）
-  var windowsAudioCoexistence = true.obs;
-  void setWindowsAudioCoexistence(bool e) {
-    windowsAudioCoexistence.value = e;
-    LocalStorageService.instance
-        .setValue(LocalStorageService.kWindowsAudioCoexistence, e);
-  }
-
-  /// Windows 音频输出模式：auto（WASAPI 共享）或 openal（OpenAL 共享兼容）
-  var windowsAudioOutput = 'auto'.obs;
-  void setWindowsAudioOutput(String e) {
-    final normalized = e == 'openal' ? 'openal' : 'auto';
-    windowsAudioOutput.value = normalized;
-    LocalStorageService.instance
-        .setValue(LocalStorageService.kWindowsAudioOutput, normalized);
   }
 
   /// 缓冲策略：0=均衡（默认），1=抗抖稳流，2=低延迟

@@ -230,6 +230,123 @@ void main() {
     );
     expect(site.attempts, 1);
   });
+
+  test('命中验证码中间页立即识别为风控，跳过无效访客重试并在冷却期内避免重复网页探测', () async {
+    var htmlGets = 0;
+    var visitorHeads = 0;
+    const challengeHtml =
+        '<html><head><title>验证码中间页</title></head><body>verifycenter</body></html>';
+    HttpClient.instance.dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.method == 'HEAD') {
+            visitorHeads++;
+            handler.resolve(response(options, ''));
+            return;
+          }
+          if (options.uri.path == '/webcast/room/web/enter/') {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError,
+              ),
+            );
+            return;
+          }
+          htmlGets++;
+          handler.resolve(response(options, challengeHtml));
+        },
+      ),
+    );
+
+    final now = DateTime(2026, 12, 8, 22, 0, 0);
+    final site = DouyinSite(strictQuality: true)..clock = () => now;
+    await expectLater(
+      site.getRoomDetailByWebRid('557481980778'),
+      throwsA(
+        isA<CoreError>().having((e) => e.kind, 'kind', CoreErrorKind.connection),
+      ),
+    );
+    // 遇到验证码中间页直接中止 HTML 重试，不浪费二次 HEAD + GET。
+    expect(htmlGets, 1);
+    expect(visitorHeads, 0);
+
+    // 冷却期内 getPlayQualites 已有可用低档时，不再发额外验证码 HTML 请求。
+    final detail = LiveRoomDetail(
+      roomId: '557481980778',
+      title: 'live',
+      cover: '',
+      userName: 'anchor',
+      userAvatar: '',
+      online: 10,
+      status: true,
+      url: 'https://live.douyin.com/557481980778',
+      danmakuData: DouyinDanmakuArgs(
+        webRid: '557481980778',
+        roomId: '999',
+        userId: '1',
+        cookie: 'ttwid=test',
+      ),
+      data: {
+        'live_core_sdk_data': {
+          'pull_data': {
+            'options': {
+              'qualities': [
+                {'name': '原画', 'sdk_key': 'origin', 'level': 5},
+                {'name': '蓝光', 'sdk_key': 'uhd', 'level': 4},
+              ],
+            },
+            'stream_data': jsonEncode({
+              'data': {
+                'origin': {
+                  'main': {'flv': 'https://cdn.test/uhd.flv'},
+                },
+                'uhd': {
+                  'main': {'flv': 'https://cdn.test/uhd.flv'},
+                },
+              },
+            }),
+          },
+        },
+      },
+    );
+    final tiers = await site.getPlayQualites(detail: detail);
+    expect(tiers.any((q) => q.isAvailable), isTrue);
+    expect(htmlGets, 1);
+  });
+
+  test('strictQuality 模式下 stream_data 无法解码时可回退 flv_pull_url 不至于黑屏', () async {
+    final detail = LiveRoomDetail(
+      roomId: '1',
+      title: '',
+      cover: '',
+      userName: '',
+      userAvatar: '',
+      online: 0,
+      status: true,
+      url: '',
+      data: {
+        'live_core_sdk_data': {
+          'pull_data': {
+            'options': {
+              'qualities': [
+                {'name': '原画', 'sdk_key': 'origin', 'level': 2},
+                {'name': '超清', 'sdk_key': 'hd', 'level': 1},
+              ],
+            },
+            'stream_data': 'invalid-json',
+          },
+        },
+        'flv_pull_url': {
+          'FULL_HD1': 'https://cdn.test/hd.flv',
+          'SD1': 'https://cdn.test/sd.flv',
+        },
+      },
+    );
+    final tiers = await DouyinSite(strictQuality: true).getPlayQualites(detail: detail);
+    expect(tiers, isNotEmpty);
+    expect(tiers.first.isAvailable, isTrue);
+  });
 }
 
 class _PermanentFailureSite extends DouyinSite {

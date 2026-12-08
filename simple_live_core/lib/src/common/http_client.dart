@@ -12,6 +12,8 @@ import 'package:simple_live_core/src/common/core_error.dart';
 import 'adaptive_http2_adapter.dart';
 import 'custom_interceptor.dart';
 
+export 'adaptive_http2_adapter.dart' show kDefaultHttp2Hosts;
+
 Duration? parseRetryAfter(Headers? headers, {DateTime? now}) {
   final raw = headers?.value('retry-after')?.trim();
   if (raw == null || raw.isEmpty) return null;

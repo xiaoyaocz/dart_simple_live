@@ -188,43 +188,6 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                 ],
               ),
             ),
-            Padding(
-              padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
-              child: Text(
-                "音频与音量共存",
-                style: Get.textTheme.titleSmall,
-              ),
-            ),
-            SettingsCard(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Obx(
-                    () => SettingsSwitch(
-                      title: "防止压低其他软件音量",
-                      subtitle:
-                          "保留共享混音余量并限制峰值，避免看直播时 USB/蓝牙耳机或 FxSound 压低其他程序声音",
-                      value: controller.windowsAudioCoexistence.value,
-                      onChanged: controller.setWindowsAudioCoexistence,
-                    ),
-                  ),
-                  AppStyle.divider,
-                  Obx(
-                    () => SettingsMenu<String>(
-                      title: "Windows 音频输出模式",
-                      subtitle:
-                          "默认禁用独占模式；如特定耳机或虚拟声卡仍有异常，可切至 OpenAL（重进直播间生效）",
-                      value: controller.windowsAudioOutput.value,
-                      valueMap: const {
-                        'auto': 'WASAPI 共享（默认）',
-                        'openal': 'OpenAL 共享（耳机/FxSound 兼容）',
-                      },
-                      onChanged: controller.setWindowsAudioOutput,
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ],
           if (showMobileSettings) ...[
             Padding(

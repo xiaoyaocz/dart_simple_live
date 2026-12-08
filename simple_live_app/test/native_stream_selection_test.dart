@@ -231,6 +231,7 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(room.fake.opened.length, opens);
+      room.disposeStream();
     } finally {
       core.HttpClient.instance.dio = original;
       dio.close(force: true);

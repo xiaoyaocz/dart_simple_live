@@ -209,6 +209,7 @@ void main() {
     expect(source.details, 2);
     expect(room.fake.opens, 2);
     await tester.pump(const Duration(seconds: 1));
+    room.disposeStream();
   });
 
   testWidgets('同画质已验证快线路置前，备用线路不丢失', (tester) async {
@@ -225,6 +226,7 @@ void main() {
     expect(room.qualites[room.currentQuality].quality, '原画');
     expect(room.fake.opens, 1);
     await tester.pump(const Duration(seconds: 1));
+    room.disposeStream();
   });
 
   for (final platform in ['huya', 'douyin']) {
@@ -314,6 +316,7 @@ void main() {
     await tester.pump();
     expect(room.liveStatus.value, isTrue);
     expect(room.roomOffline.value, isFalse);
+    room.disposeStream();
   });
 
   for (final fullscreen in [false, true]) {
@@ -359,6 +362,7 @@ void main() {
     expect(room.liveStatus.value, isTrue);
     expect(room.fake.opens, 1);
     await tester.pump(const Duration(seconds: 1));
+    room.disposeStream();
   });
 
   testWidgets('房间已下播：停止播放器，不再读SC、连接弹幕或获取流', (tester) async {
@@ -421,6 +425,7 @@ void main() {
     expect(room.liveStatus.value, isTrue);
     expect(site.urls, 2);
     expect(room.fake.opens, 1);
+    room.disposeStream();
   });
   testWidgets('平台录像轮播仍正常加载', (tester) async {
     await mount(tester);
@@ -435,6 +440,7 @@ void main() {
     expect(room.fake.opens, 1);
     expect(room.fake.stops, 0);
     await tester.pump(const Duration(seconds: 1));
+    room.disposeStream();
   });
   testWidgets('旧状态核验迟到，不能覆盖手动刷新的新直播', (tester) async {
     await mount(tester);
@@ -454,5 +460,6 @@ void main() {
     expect(room.detail.value!.status, isTrue);
     expect(room.fake.opens, 1);
     await tester.pump(const Duration(seconds: 1));
+    room.disposeStream();
   });
 }

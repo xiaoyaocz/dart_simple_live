@@ -318,6 +318,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 4));
       expect(room.fake.opened, [first, if (!progressing) backup]);
+      room.disposeStream();
     });
     }
 
@@ -340,6 +341,7 @@ void main() {
       room.changePlayLine(1);
       await tester.pump();
       expect(native.properties['cache-pause-wait'], Platform.isWindows ? '1.0' : '1.5');
+      room.disposeStream();
     });
     setUp(() => Get.put<AppSettingsController>(_Settings()));
     tearDown(() => Get.reset());
@@ -502,6 +504,70 @@ void main() {
         history: PlaybackRouteHistory(),
       );
       expect(chosen, 0);
+    });
+
+    test('面对永不结束的持续直播流响应头到达即断开，不 drain 下载正文', () async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final slowStream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final fastStream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var bytesWrittenFast = 0;
+
+        slowStream.listen((req) async {
+          await Future<void>.delayed(const Duration(milliseconds: 220));
+          req.response.statusCode = 200;
+          req.response.bufferOutput = false;
+          req.response.headers.set('content-type', 'video/x-flv');
+          req.response.add(const [1, 2, 3, 4]);
+          await req.response.flush();
+        });
+
+        fastStream.listen((req) async {
+          req.response.statusCode = 200;
+          req.response.bufferOutput = false;
+          req.response.headers.set('content-type', 'video/x-flv');
+          final chunk = List<int>.filled(65536, 0x55);
+          try {
+            // 模拟服务端持续推送 3 秒 live FLV 正文
+            for (var i = 0; i < 60; i++) {
+              req.response.add(chunk);
+              bytesWrittenFast += chunk.length;
+              await req.response.flush();
+              await Future<void>.delayed(const Duration(milliseconds: 50));
+            }
+          } catch (_) {
+            // 客户端主动销毁 socket 触发写入终止
+          }
+          try {
+            await req.response.close();
+          } catch (_) {}
+        });
+
+        addTearDown(() async {
+          await slowStream.close(force: true);
+          await fastStream.close(force: true);
+        });
+
+        final prober = StreamRouteProber(
+          timeout: const Duration(milliseconds: 500),
+        );
+        final watch = Stopwatch()..start();
+        final chosen = await prober.selectFastest(
+          site: 'douyin',
+          quality: '原画',
+          urls: [
+            'http://127.0.0.1:${slowStream.port}/live/room.flv?t=1',
+            'http://127.0.0.1:${fastStream.port}/live/room.flv?t=2',
+          ],
+          history: PlaybackRouteHistory(),
+        );
+        watch.stop();
+
+        expect(chosen, 1);
+        expect(watch.elapsedMilliseconds, lessThan(450));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        // 确保并未持续 3 秒拉满 60 * 64KB = 3.93MB 数据
+        expect(bytesWrittenFast, lessThan(20 * 65536));
+      }, _PassthroughHttpOverrides());
     });
   });
 }

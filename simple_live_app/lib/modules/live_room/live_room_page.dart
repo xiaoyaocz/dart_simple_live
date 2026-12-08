@@ -409,6 +409,57 @@ class LiveRoomPage extends StatelessWidget {
             ),
           ),
         ),
+        Obx(
+          () {
+            final msg = controller.errorMsg.value;
+            if (msg.isEmpty ||
+                controller.roomOffline.value ||
+                controller.loadError.value) {
+              return const SizedBox.shrink();
+            }
+            return Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
+                child: Material(
+                  color: const Color(0xCC14171D),
+                  borderRadius: AppStyle.radius12,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 14,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          color: Colors.white70,
+                          size: 28,
+                        ),
+                        AppStyle.vGap8,
+                        Text(
+                          msg,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Colors.white,
+                            height: 1.4,
+                          ),
+                        ),
+                        AppStyle.vGap12,
+                        FilledButton.icon(
+                          onPressed: controller.refreshRoom,
+                          icon: const Icon(Remix.refresh_line, size: 16),
+                          label: const Text("刷新重试"),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
       ],
     );
     return playerVolumeScrollArea(controller: controller, child: video);

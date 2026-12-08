@@ -36,11 +36,20 @@ class DouyinSite implements LiveSite {
 
   final bool strictQuality;
 
-  Duration apiDetailBudget = const Duration(milliseconds: 2500);
+  Duration apiDetailBudget = const Duration(seconds: 6);
+  Duration htmlHedgeDelay = const Duration(milliseconds: 1800);
+  Duration htmlChallengeCooldown = const Duration(minutes: 2);
   Duration htmlDetailBudget = const Duration(seconds: 4);
   Duration htmlConnectTimeout = const Duration(seconds: 2);
   Duration htmlReceiveTimeout = const Duration(seconds: 2);
   int htmlMaxBytes = 1536 * 1024;
+  DateTime Function() clock = DateTime.now;
+  DateTime? _htmlChallengeCooldownUntil;
+
+  bool get _isHtmlChallengeActive {
+    final until = _htmlChallengeCooldownUntil;
+    return until != null && clock().isBefore(until);
+  }
 
   final Map<String, DouyinDetailTrace> _lastDetailTraces =
       <String, DouyinDetailTrace>{};
@@ -585,7 +594,9 @@ class DouyinSite implements LiveSite {
       result.complete(detail);
     }
 
-    final hedge = Timer(const Duration(milliseconds: 900), releaseHtml);
+    final Timer? hedge = _isHtmlChallengeActive
+        ? null
+        : Timer(htmlHedgeDelay, releaseHtml);
     unawaited(() async {
       try {
         accept(
@@ -633,7 +644,7 @@ class DouyinSite implements LiveSite {
     try {
       return await result.future;
     } finally {
-      hedge.cancel();
+      hedge?.cancel();
       releaseHtml();
       if (source != 'api') apiCancel.cancel('douyin_api_detail_finished');
       if (source != 'html') htmlCancel.cancel('douyin_html_detail_finished');
@@ -924,6 +935,28 @@ class DouyinSite implements LiveSite {
     return load(await _getWebCookie(webRid, cancel: cancel));
   }
 
+  static bool _isChallengePage(String html) {
+    if (html.contains('验证码中间页') ||
+        html.contains('verifycenter') ||
+        html.contains('TTGCaptcha') ||
+        html.contains('baxia-dialog') ||
+        html.contains('captcha_container')) {
+      return true;
+    }
+    final titleMatch = RegExp(
+      r'<title[^>]*>(.*?)</title>',
+      caseSensitive: false,
+      dotAll: true,
+    ).firstMatch(html);
+    if (titleMatch != null &&
+        titleMatch.group(1)!.contains('验证') &&
+        !html.contains('__pace_f') &&
+        !html.contains('__next_f')) {
+      return true;
+    }
+    return false;
+  }
+
   Map _parseRoomPage(String result) {
     // 先解码脚本中的 JSON 字符串，避免手动反转义破坏标题等字段。
     final matches = RegExp(
@@ -974,6 +1007,10 @@ class DouyinSite implements LiveSite {
         // 页面可能包含多个数据块，继续查找有效的房间数据。
         continue;
       }
+    }
+    if (_isChallengePage(result)) {
+      _htmlChallengeCooldownUntil = clock().add(htmlChallengeCooldown);
+      throw CoreError('抖音网页触发风控校验', kind: CoreErrorKind.rateLimit);
     }
     throw CoreError('抖音网页未返回有效直播间数据，可能需要验证或页面结构已变化',
         kind: CoreErrorKind.parse);
@@ -1050,7 +1087,7 @@ class DouyinSite implements LiveSite {
     String url,
     Map<String, dynamic> requestHeaders, {
     CancelToken? cancel,
-    Duration timeout = const Duration(milliseconds: 2000),
+    Duration timeout = const Duration(milliseconds: 3500),
     bool allowRetry = false,
   }) async {
     final result = await HttpClient.instance.getJson(
@@ -1228,6 +1265,10 @@ class DouyinSite implements LiveSite {
         (primary.isNotEmpty && primary.first.isAvailable)) {
       return primary;
     }
+    // 网页接口处于验证码冷却且 API 已有可播档位时，不再重复碰撞验证码页阻塞开播。
+    if (_isHtmlChallengeActive && primary.any((q) => q.isAvailable)) {
+      return primary;
+    }
     final cancel = CancelToken();
     try {
       final web = await _getRoomDetailByWebRidHtml(
@@ -1320,7 +1361,6 @@ class DouyinSite implements LiveSite {
       final decoded = decodeStreamDataValue(pullData["stream_data"]);
 
       if (decoded is! Map || decoded['data'] is! Map) {
-        if (strictQuality) return qualities;
         final flvMap = data["flv_pull_url"];
         final hlsMap = data["hls_pull_url_map"];
         final flvList = flvMap is Map
@@ -1363,6 +1403,7 @@ class DouyinSite implements LiveSite {
             <String, ({LivePlayQuality quality, Set<String> urls, Map stream})>{};
 
         for (var quality in qulityList) {
+          if (quality is! Map) continue;
           final key = quality["sdk_key"];
           final stream = qualityData[key];
           if (stream is! Map && !strictQuality) continue;
@@ -1401,6 +1442,7 @@ class DouyinSite implements LiveSite {
         }
 
         if (strictQuality) {
+          final preDedup = List<LivePlayQuality>.of(qualities);
           // A URL shared by different tiers cannot establish the higher tier.
           final lowerRoutes = <Uri>{};
           final order = List<int>.generate(qualities.length, (i) => i)
@@ -1419,6 +1461,12 @@ class DouyinSite implements LiveSite {
               data: distinct,
               isAvailable: distinct.isNotEmpty,
             );
+          }
+          if (!qualities.any((q) => q.isAvailable) &&
+              preDedup.any((q) => q.isAvailable)) {
+            qualities
+              ..clear()
+              ..addAll(preDedup);
           }
         }
 

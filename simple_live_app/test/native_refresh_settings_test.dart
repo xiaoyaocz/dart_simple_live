@@ -15,14 +15,6 @@ class _Settings extends AppSettingsController {
   void setWindowsSuperResolution(bool e) => windowsSuperResolution.value = e;
 
   @override
-  void setWindowsAudioCoexistence(bool e) =>
-      windowsAudioCoexistence.value = e;
-
-  @override
-  void setWindowsAudioOutput(String e) =>
-      windowsAudioOutput.value = e == 'openal' ? 'openal' : 'auto';
-
-  @override
   void setBackgroundPauseDanmaku(bool e) => backgroundPauseDanmaku.value = e;
 
   @override
@@ -72,22 +64,9 @@ void main() {
         await tester.pump();
         expect(settings.windowsSuperResolution.value, isFalse);
 
-        final coexistence = find.text('防止压低其他软件音量');
-        await tester.scrollUntilVisible(coexistence, 120);
-        expect(coexistence, findsOneWidget);
-        expect(settings.windowsAudioCoexistence.value, isTrue);
-        await tester.tap(coexistence);
-        await tester.pump();
-        expect(settings.windowsAudioCoexistence.value, isFalse);
-
-        final winAudio = find.text('Windows 音频输出模式');
-        await tester.scrollUntilVisible(winAudio, 120);
-        expect(winAudio, findsOneWidget);
-        await tester.tap(winAudio);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('OpenAL 共享（耳机/FxSound 兼容）'));
-        await tester.pumpAndSettle();
-        expect(settings.windowsAudioOutput.value, 'openal');
+        expect(find.text('音频与音量共存'), findsNothing);
+        expect(find.text('防止压低其他软件音量'), findsNothing);
+        expect(find.text('Windows 音频输出模式'), findsNothing);
       }
     } finally {
       Get.reset();
@@ -100,6 +79,7 @@ void main() {
     try {
       await tester.pumpWidget(const GetMaterialApp(home: PlaySettingsPage()));
       expect(find.text('AI 超分增强（FSRCNNX）'), findsNothing);
+      expect(find.text('音频与音量共存'), findsNothing);
       expect(find.text('防止压低其他软件音量'), findsNothing);
       expect(find.text('Windows 音频输出模式'), findsNothing);
       expect(find.text('WASAPI 音频独占'), findsNothing);

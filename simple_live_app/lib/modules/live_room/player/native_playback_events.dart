@@ -21,8 +21,12 @@ class NativePlaybackEvents {
   late Pointer<mpv_handle> _client;
   Timer? _poll;
   (int, int)? _target;
+  int? _pendingRevision;
+  int? _ignoreEntryId;
+  int? _reportedRevision;
   bool _paused = false;
 
+  bool get isDisposed => _client == nullptr;
   bool get tracking => _target != null;
 
   void setPaused(bool paused) {
@@ -33,7 +37,7 @@ class NativePlaybackEvents {
       _poll = null;
       return;
     }
-    if (_client != nullptr && _target != null) {
+    if (_client != nullptr && (_target != null || _pendingRevision != null)) {
       _poll?.cancel();
       _poll = Timer.periodic(const Duration(milliseconds: 100), (_) => _drain());
       _drain();
@@ -42,19 +46,52 @@ class NativePlaybackEvents {
 
   void reset() {
     _target = null;
+    _pendingRevision = null;
+    _ignoreEntryId = null;
+    _reportedRevision = null;
     _poll?.cancel();
     _poll = null;
     _drain();
   }
 
+  /// Marks an upcoming open attempt before [player.open] so sub-frame errors
+  /// emitted before [track] obtains `playlist/0/id` are still captured.
+  void beginOpen(int revision, {int? ignoreEntryId}) {
+    if (_client == nullptr) return;
+    _target = null;
+    _pendingRevision = null;
+    _ignoreEntryId = null;
+    _poll?.cancel();
+    _poll = null;
+    _drain();
+    if (_client == nullptr) return;
+    _pendingRevision = revision;
+    _ignoreEntryId = ignoreEntryId;
+    if (_reportedRevision == revision) {
+      _reportedRevision = null;
+    }
+  }
+
   void track(int revision, int entryId) {
     if (_client == nullptr) return;
     _poll?.cancel();
+    _pendingRevision = null;
+    _ignoreEntryId = null;
     _target = (revision, entryId);
     if (_paused) {
       _poll = null;
       return;
     }
+    _poll = Timer.periodic(const Duration(milliseconds: 100), (_) => _drain());
+    _drain();
+  }
+
+  /// Drains pending end-file events when `playlist/0/id` could not be read
+  /// (e.g. instant HTTP 403/404 termination before querying playlist state).
+  void finishOpenWithoutEntry(int revision) {
+    if (_client == nullptr || _pendingRevision != revision) return;
+    if (_paused) return;
+    _poll?.cancel();
     _poll = Timer.periodic(const Duration(milliseconds: 100), (_) => _drain());
     _drain();
   }
@@ -68,20 +105,33 @@ class NativePlaybackEvents {
         dispose();
         return;
       }
-      final target = _target;
-      if (target == null || event.event_id != mpv_event_id.MPV_EVENT_END_FILE) {
+      if (event.event_id != mpv_event_id.MPV_EVENT_END_FILE) {
         continue;
       }
       final end = event.data.cast<mpv_event_end_file>().ref;
-      if (end.playlist_entry_id == target.$2 &&
-          end.reason == mpv_end_file_reason.MPV_END_FILE_REASON_ERROR) {
-        onFailure(target.$1, end.error);
+      if (end.reason != mpv_end_file_reason.MPV_END_FILE_REASON_ERROR) {
+        continue;
+      }
+      final target = _target;
+      int? reportRevision;
+      if (target != null && end.playlist_entry_id == target.$2) {
+        reportRevision = target.$1;
+      } else if (target == null &&
+          _pendingRevision != null &&
+          (_ignoreEntryId == null || end.playlist_entry_id != _ignoreEntryId)) {
+        reportRevision = _pendingRevision;
+      }
+      if (reportRevision != null && _reportedRevision != reportRevision) {
+        _reportedRevision = reportRevision;
+        onFailure(reportRevision, end.error);
       }
     }
   }
 
   void dispose() {
     _target = null;
+    _pendingRevision = null;
+    _ignoreEntryId = null;
     _poll?.cancel();
     _poll = null;
     final client = _client;

@@ -232,12 +232,6 @@ class LocalStorageService extends GetxService {
   /// Windows AI 超分着色器开关（FSRCNNX）
   static const String kWindowsSuperResolution = "WindowsSuperResolution";
 
-  /// Windows 防止压低其他软件音量（共享混音余量 + 瞬时峰值限制）
-  static const String kWindowsAudioCoexistence = "WindowsAudioCoexistence";
-
-  /// Windows 音频输出模式：auto（WASAPI 共享）或 openal（OpenAL 共享兼容）
-  static const String kWindowsAudioOutput = "WindowsAudioOutput";
-
   /// 移动端性能模式：0=自动（设备分级）、1=流畅、2=均衡、3=极致
   static const String kPerformanceMode = "PerformanceMode";
 

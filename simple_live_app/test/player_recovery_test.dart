@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
+import 'package:simple_live_app/modules/live_room/live_room_page.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
 class _Settings extends AppSettingsController {
@@ -42,6 +44,9 @@ class _Player implements Player {
   Future<void> jump(int index) async {
     jumps++;
   }
+
+  @override
+  PlatformPlayer? get platform => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -214,6 +219,7 @@ void main() {
     await latest;
     expect(room.currentLineIndex, 1);
     expect(room.fake.opens, 2);
+    room.disposeStream();
   });
   testWidgets('后台暂停看门狗，返回时继续处理仍在缓冲的线路', (tester) async {
     final room = _Room();
@@ -228,6 +234,7 @@ void main() {
     await tester.pump(const Duration(seconds: 8));
     expect(room.currentLineIndex, 1);
     expect(room.fake.opens, 1);
+    room.disposeStream();
   });
   testWidgets('首次开流和同线路操作重叠时不在首帧后再次open', (tester) async {
     final room = _Room();
@@ -242,6 +249,7 @@ void main() {
     await tester.pump();
     await overlapping;
     expect(room.fake.opens, 1);
+    room.disposeStream();
   });
   test('手动开流同样等待播放器初始化', () async {
     final room = _Room();
@@ -250,6 +258,7 @@ void main() {
     await room.setPlayer();
     expect(room.initializations, 1);
     expect(room.fake.opens, 1);
+    room.disposeStream();
   });
   testWidgets('同一线路重复点击在原生打开完成前合并为一次，完成后可主动重试', (tester) async {
     final room = _Room();
@@ -267,6 +276,7 @@ void main() {
     room.fake.opening = null;
     await room.setPlayer();
     expect(room.fake.opens, 2);
+    room.disposeStream();
   });
   testWidgets('playing 通知不是实际播放进展，进度前进后才标记已播放', (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -317,6 +327,7 @@ void main() {
     await tester.pump();
     expect(room.fake.opens, 1);
     expect(room.currentLineIndex, 1);
+    room.disposeStream();
   });
   testWidgets('核验期间短暂恢复进度但再次缓冲时仍保留超时保护', (tester) async {
     final gate = Completer<LiveRoomDetail>();
@@ -333,6 +344,7 @@ void main() {
     await tester.pump(const Duration(seconds: 8));
     expect(room.fake.opens, 1);
     room.mediaBuffering(false);
+    room.disposeStream();
   });
   testWidgets('鉴权接口卡住时仍在有限等待后使用备用线路', (tester) async {
     final gate = Completer<LivePlayUrl>();
@@ -345,6 +357,7 @@ void main() {
     gate.complete(LivePlayUrl(urls: ['https://late/live.flv']));
     await tester.pump();
     expect(room.playUrls.first, 'https://first/live.flv');
+    room.disposeStream();
   });
   testWidgets('播放中卡死八秒恢复但不缩短首次起播宽限', (tester) async {
     final room = stalledRoom(_SlowHuya());
@@ -355,6 +368,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(room.fake.opens, 1);
     room.mediaBuffering(false);
+    room.disposeStream();
   });
   _Room stalledDouyin(_Douyin source, List<String> urls) {
     final room = _Room(source: Site(id: 'douyin', name: '', logo: '', liveSite: source));
@@ -596,6 +610,7 @@ void main() {
     await tester.pump();
     expect(source.calls, 2);
     expect(room.fake.opens, 1);
+    room.disposeStream();
   });
   testWidgets('平台拒绝4K权限后显示原因而不是只留下黑屏', (tester) async {
     final source = _PermissionHuya();
@@ -609,6 +624,7 @@ void main() {
     await tester.pump();
     expect(room.errorMsg.value, contains('VIP'));
     expect(room.fake.opens, 0);
+    room.disposeStream();
   });
   testWidgets('首次持续缓冲8秒切换备用线路，不额外等待15秒', (tester) async {
     final room = _Room();
@@ -625,6 +641,7 @@ void main() {
     expect(room.currentLineIndex, 1);
     expect(room.fake.opens, 1);
     room.mediaBuffering(false);
+    room.disposeStream();
   });
   testWidgets('首次起播超时有备用线路时不等待虎牙重新签名接口', (tester) async {
     final gate = Completer<LivePlayUrl>();
@@ -637,6 +654,7 @@ void main() {
     expect(source.calls, 0);
     gate.complete(LivePlayUrl(urls: ['https://unused/live.flv']));
     room.mediaBuffering(false);
+    room.disposeStream();
   });
   testWidgets('缓冲恢复后不切换，后台不自动重连', (tester) async {
     final room = _Room();
@@ -677,6 +695,7 @@ void main() {
     expect(room.fake.opens, 0);
     await tester.pump(const Duration(seconds: 3));
     expect(room.fake.opens, 1);
+    room.disposeStream();
   });
   testWidgets('错误后恢复进度不打断当前连接', (tester) async {
     final room = _Room();
@@ -688,6 +707,7 @@ void main() {
         playing: true, buffering: true, position: Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 3));
     expect(room.fake.opens, 0);
+    room.disposeStream();
   });
   testWidgets('重复缓冲通知不延长断流超时', (tester) async {
     final room = _Room();
@@ -700,6 +720,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     expect(room.fake.opens, 1);
     room.mediaBuffering(false);
+    room.disposeStream();
   });
   testWidgets('缓冲时 playing 为 false 仍可恢复卡住的流', (tester) async {
     final room = _Room();
@@ -711,6 +732,7 @@ void main() {
     await tester.pump(const Duration(seconds: 15));
     expect(room.fake.opens, 1);
     room.mediaBuffering(false);
+    room.disposeStream();
   });
   testWidgets('手动切线取消上一条流待处理的错误', (tester) async {
     final room = _Room();
@@ -722,6 +744,7 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     expect(room.fake.opens, 1);
     expect(room.currentLineIndex, 1);
+    room.disposeStream();
   });
   testWidgets('旧流结束通知不关闭当前正常播放的直播', (tester) async {
     final room = _Room();
@@ -733,6 +756,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     expect(room.fake.opens, 0);
     expect(room.liveStatus.value, isTrue);
+    room.disposeStream();
   });
   testWidgets('虎牙真正断流恢复时重新获取鉴权', (tester) async {
     final site = _Huya();
@@ -761,6 +785,7 @@ void main() {
     expect(room.playUrls.last, contains('token=new'));
     expect(room.fake.opens, 1);
     expect(room.currentLineIndex, 1);
+    room.disposeStream();
   });
   testWidgets('缓冲标志未清除但仍在播放时不切换线路', (tester) async {
     final room = stalledDouyin(_Douyin(), [
@@ -824,6 +849,7 @@ void main() {
     expect(room.currentQualityInfo.value, '原画真彩');
     expect(room.fake.opens, 2);
     expect(site.calls, 0);
+    room.disposeStream();
   });
 
   testWidgets('B站断流时刷新过期播放地址', (tester) async {
@@ -846,6 +872,7 @@ void main() {
     expect(room.playUrls.last, contains('token=new'));
     expect(room.fake.opens, 1);
     expect(room.currentLineIndex, 1);
+    room.disposeStream();
   });
 
   testWidgets('同档线路反复断流时保留原画，重连失败后提示', (tester) async {
@@ -882,6 +909,7 @@ void main() {
     expect(room.fake.opens, 2);
     expect(source.calls, 0);
     expect(room.errorMsg.value, '播放失败');
+    room.disposeStream();
   });
 
   testWidgets('B站明示下发画质并在恢复后更新，保留手动档位', (tester) async {
@@ -902,6 +930,7 @@ void main() {
     expect(site.calls, 2);
     expect(room.currentQualityInfo.value, '原画');
     expect(room.currentQuality, 0);
+    room.disposeStream();
   });
 
   testWidgets('关闭直播间时即使开流队列阻塞也能超时释放播放器', (tester) async {
@@ -957,6 +986,7 @@ void main() {
     expect(room.detail.value?.data, 'refreshed_sign');
     expect(room.playUrls.first, contains('sign=refreshed_sign'));
     expect(room.fake.opens, 1);
+    room.disposeStream();
   });
 
   testWidgets('后台听播会话断流可后台恢复，后台自动暂停流断流则在回前台立即恢复',
@@ -998,4 +1028,150 @@ void main() {
     roomAudio.disposeStream();
     roomPaused.disposeStream();
   });
+
+  testWidgets('断流重连和手动切线时保留已首帧渲染标记，避免封面或黑屏闪回', (tester) async {
+    final source = _SlowHuya();
+    final room = stalledRoom(source);
+    room.firstFrameRendered.value = true;
+    room.hasPlayed.value = true;
+
+    room.changePlayLine(1);
+    await tester.pump();
+    expect(room.firstFrameRendered.value, isTrue);
+
+    room.mediaError('网络断开');
+    await tester.pump(const Duration(seconds: 3));
+    expect(room.fake.opens, 2);
+    expect(room.firstFrameRendered.value, isTrue);
+    room.disposeStream();
+  });
+
+  testWidgets('非抖音平台起播无进展超时自动切换备线，且稳定播放10秒后重置重试计数', (tester) async {
+    final source = _SlowHuya();
+    final room = stalledRoom(source);
+    room.mediaErrorRetryCount = 2;
+    await room.setPlayer();
+    expect(room.fake.opens, 1);
+    expect(room.currentLineIndex, 0);
+
+    // 虎牙多线 10s 起播超时自动触发切换备线
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pump();
+    expect(room.fake.opens, 2);
+    expect(room.currentLineIndex, 1);
+
+    // 全平台在稳定播放 10s 后重置 mediaErrorRetryCount（不局限抖音）
+    room.mediaErrorRetryCount = 2;
+    room.fake.state = const PlayerState(playing: true);
+    room.mediaPosition(const Duration(seconds: 2));
+    room.mediaPosition(const Duration(seconds: 13));
+    expect(room.mediaErrorRetryCount, 0);
+    room.disposeStream();
+  });
+
+  testWidgets('Failed to open 致命错误触发自动重连切换备用线路', (tester) async {
+    final room = stalledRoom(_SlowHuya());
+    room.mediaError('Failed to open https://first/live.flv.');
+    await tester.pump(const Duration(seconds: 3));
+    expect(room.fake.opens, 1);
+    expect(room.currentLineIndex, 1);
+    room.disposeStream();
+  });
+
+  testWidgets('抖音已播放会话中备线失效时立即刷新房间重签新Token，不空耗剩余过期线路', (tester) async {
+    final source = _Douyin();
+    final room = stalledDouyin(source, [
+      'https://expired/line0.flv',
+      'https://expired/line1.flv',
+      'https://expired/line2.flv',
+      'https://expired/line3.flv',
+    ])
+      ..recoveryBackoffJitterMs = () => 0;
+    // 模拟会话确实播放过（通过 mediaPosition 置位 _sessionHadPlayback）
+    room.fake.state = const PlayerState(playing: true);
+    room.mediaPosition(const Duration(seconds: 5));
+    room.fake.state = const PlayerState(playing: true, buffering: true);
+
+    // 第一次断流先切到备线 line1
+    room.mediaError('断流1');
+    await tester.pump(const Duration(seconds: 3));
+    expect(room.currentLineIndex, 1);
+    expect(source.refreshes, 0);
+
+    // 备线1再度失效 -> 判定本组 Token 已失效，立即刷新房间而不是试 line2/line3
+    room.mediaError('断流2');
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(source.refreshes, 1);
+    expect(room.playUrls.first, contains('https://fresh/'));
+    room.disposeStream();
+  });
+
+  testWidgets('LiveRoomPage 在 errorMsg 非空且未下播时展示错误提示与刷新重试按钮', (tester) async {
+    final videoNotifier = ValueNotifier<PlatformVideoController?>(null);
+    addTearDown(videoNotifier.dispose);
+    final room = _UiErrorRoom(videoNotifier);
+    Get.put<LiveRoomController>(room);
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 800,
+              height: 450,
+              child: Builder(
+                builder: (_) => const LiveRoomPage().buildMediaPlayer(),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('刷新重试'), findsNothing);
+
+      room.errorMsg.value = '网络连接不稳定，请检查网络后重试';
+      await tester.pump();
+      expect(find.text('网络连接不稳定，请检查网络后重试'), findsOneWidget);
+      expect(find.text('刷新重试'), findsOneWidget);
+
+      await tester.tap(find.text('刷新重试'));
+      await tester.pump();
+      expect(room.refreshCalls, 1);
+    } finally {
+      room.disposeStream();
+      await room.fake.stream.playingEvents.close();
+      await room.fake.stream.positionEvents.close();
+    }
+  });
+}
+
+class _FakeVideoController implements VideoController {
+  _FakeVideoController(this.notifier, this.player);
+  @override
+  final ValueNotifier<PlatformVideoController?> notifier;
+  @override
+  final Player player;
+  @override
+  Future<void> get waitUntilFirstFrameRendered => Completer<void>().future;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _UiErrorRoom extends _Room {
+  _UiErrorRoom(ValueNotifier<PlatformVideoController?> notifier) {
+    fakeVideoController = _FakeVideoController(notifier, fake);
+  }
+  late final _FakeVideoController fakeVideoController;
+  int refreshCalls = 0;
+  @override
+  VideoController get videoController => fakeVideoController;
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+  @override
+  // ignore: must_call_super
+  void onClose() {}
+  @override
+  void refreshRoom() {
+    refreshCalls++;
+  }
 }

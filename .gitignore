@@ -1,10 +1,11 @@
-# 本机编辑器、Flutter 缓存与构建产物
+# 本机编辑器、AI 助手工作区与构建产物
 **/.vscode/
 **/.idea/
 **/.dart_tool/
 **/.fvm/
 **/.pub-cache/
 **/.gradle/
+.workbuddy/
 **/build/
 **/flutter/ephemeral/
 **/Flutter/ephemeral/
@@ -17,14 +18,20 @@ dist/
 *.swp
 *.swo
 *.bak
+*.backup
+*.orig
 .DS_Store
 Thumbs.db
 **/local.properties
 **/key.properties
 *.local.json
 *.user.json
+**/native_assets.json
+*.version.cs
+*.payload.zip
+*.payload.sha256
 
-# 私有环境、签名与凭据
+# 私有环境、本地数据、签名与凭据
 .env
 .env.*
 *.pem
@@ -32,8 +39,13 @@ Thumbs.db
 *.pfx
 *.jks
 *.keystore
+*.cer
+*.crt
+*.der
 *.mobileprovision
 *.key
+*.hive
+*.hivec
 **/google-services.json
 **/GoogleService-Info.plist
 **/credentials.json
@@ -44,6 +56,3 @@ Thumbs.db
 **/cookies.db
 **/cookies.sqlite
 simple_live_core/demo/getCdnTokenInfo*.bin
-
-# macOS Spotlight Search index file
-*.DS_Store

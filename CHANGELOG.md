@@ -4,6 +4,49 @@
 
 后续每完成一个独立开发阶段：先用中文说明创建 Git 提交，再把实际提交 Hash 写入本文件；如需保存日志更新，可另建 `docs: 更新中文版本记录` 提交。提交说明采用中文类型前缀，例如 `feat: 增加 Windows 备用播放器`、`fix: 修复抖音直播地址解析失败`、`build: 完成 Windows Release 打包`。不要把计划中的功能写成已完成。
 
+## 2026-12-08｜Android 播放适配与直播间设置精简
+
+- **本次完成：** 基于 `tag27`（`8287604`）推进 Android 端等效播放优化，清理废弃移动端选项与相关服务类（`DeviceCapability`、`AdaptiveQualityDowngradePolicy`）。删除设置项「性能模式」「后台听播暂停弹幕连接」「弱网自动降档」，将「重力感应自动横竖屏」收拢至直播间设置卡；默认始终采用设备最高性能能力、后台自动暂停弹幕 WebSocket 并在返回前台重连、保留手选清晰度与全部备用线路。
+- **修复问题：** 修复 `libmpv` 拒绝 `demuxer-lavf-probesize=0` 导致的探测值卡死问题（新增 `PlayerProfile.defaultDemuxerLavfProbesize = '5000000'` 并在切流/池重置时恢复）；加固 `PlayerPool` 重置属性、异常句柄 `markPoolEntryTainted()` 隔离与 `AppLifecycleState.detached` 清理；修复后台切回黑屏检测、超 15 秒自动暂停重连及 `SystemUiMode.immersiveSticky` 全屏沉浸；加固 `MainActivity.kt` 前景服务启动返回值与 `MediaPlaybackForegroundService.kt` 的 `onTaskRemoved` 生命周期清理。
+- **验证情况：** `simple_live_app` 执行 `flutter analyze --no-pub --no-fatal-infos` 0 errors、`flutter test --no-pub` 865 passed / 4 skipped；`simple_live_core` 离线单测 156 passed（0 errors）；四平台（抖音/B站/虎牙/斗鱼）无头 `libmpv` Android 参数实时流探针 4/4 通过且 `probesizeErrors=0`；构建 `app-arm64-v8a-release.apk`（`47.87 MB`）并通过包内 ABI 与 `apksigner` v2 签名校验。
+- **稳定性：** 当前宿主机无可用真机或模拟器，**Android 真机 MediaCodec 硬解渲染、系统级音频共存及长时间挂机稳定性仍待真机实测**。Windows 端现有实现保持不变。
+- **Git 提交：** `69e4bcab8fa61029b1032d10dde273d9eb278a65`（feat: 适配 Android 直播播放优化并精简直播间设置）
+
+## 2026-12-08｜tag27（8287604）｜抖音加载修复与全平台播放稳定性优化
+
+- **本次完成：** 对接并完成 `tag27` 稳定基线发布，优化抖音/全平台起播加载与备用线路稳定性，精简 Windows 音频相关设置并统一双端发布源码（同步前序提交 `31444aa`、`b47ab48`、`6bef45a`）。
+- **稳定性：** **当前已提交且同步远端 `origin/master` 的最新稳定回滚基线（Git Tag: `tag27`）**。
+- **Git 提交：** `8287604ca28cfbae789d8cda82b28dc9abe23a46`（修复抖音加载失败、优化全平台播放稳定性并精简 Windows 音频设置）
+
+## 2026-11-27｜tag26（9bebd64）｜Windows 内核升级与极致画质稳态版
+
+- **本次完成：** 升级 Windows 原生 `libmpv` 至 v0.42.0+（`mpv-dev-x86_64-20261111`）并打入 `media_kit_video 2.0.1` ANGLE / `d3d11-egl` 零拷贝与线程安全析构补丁；内置 `FSRCNNX_x2_8-0-4-1.glsl` 超分着色器、`ewa_lanczossharp` / `spline36`、去色带、物理 FBO 尺寸同步与 `256MB` 缓存，同时将 `NativePlaybackEvents` 断流事件监测扩展至 Android（含前序 `e7f7b3b`、`1b6edbc`、`46ccab2`、`802061d`、`a82378a`、`021d3b0`）。
+- **稳定性：** 已验证打标为 `tag26`，可作为 Windows 高画质与内核基线安全回退点。
+- **Git 提交：** `9bebd64eeb74f5b75e600990e67bafeeb3edf4fd`（实现 Windows 方案A极致画质包：内置 FSRCNNX 超分、去色带、视口同步与 256MB 缓存）
+
+## 2026-11-17｜tag25（a511385）｜统一弹幕发送与 Windows 默认直连
+
+- **本次完成：** 合并发布历史，统一内置直播间官方弹幕输入体验、优化连续输入稳定性，并在 `DirectNetwork` 层固化 Windows 默认直连策略；归档说明见 [docs/releases/tag25.md](docs/releases/tag25.md)。
+- **稳定性：** 已打标为 `tag25` 历史发布基线。
+- **Git 提交：** `a51138569c3b3f87948399f49c523348760ad678`（合并发布历史：以已验证的 tag25 源码替换旧版官方弹幕窗口实现）
+
+## 2026-11-06｜v2.0.11（71afae7）｜Windows 窗口材质与边框设置
+
+- **本次完成：** 为 Windows 桌面端加入五种窗口材质与边框显示设置，同步 `2.0.12` 底层性能调优起点（前序 `v2.0.8` `fef607bf` 移除与产品无关的内部文档）。
+- **稳定性：** 已打标为 `v2.0.11`（前序标签 `v2.0.8`）。
+- **Git 提交：** `71afae77825f72fb1e2a40acbf55dccb8eea0355`（feat: 添加 Windows 五种窗口材质与边框设置 (2.0.11)）
+
+## 2026-10-06｜v2.0.0（94c3200）｜关注按游戏及直播分区分组
+
+- **本次完成：** 发布 Simple Live 2.0，关注列表与全屏抽屉支持按游戏及直播分区分组查看与排序；详细归档见 [docs/releases/v2.0.0.md](docs/releases/v2.0.0.md)。
+- **稳定性：** 已打标为 `v2.0.0`。
+- **Git 提交：** `94c32008e0c84ea6d818100e8f702b04562c6072`（feat: 发布 Simple Live 2.0 关注分类分组）
+
+## 2026-09-29｜v1.11.4（5fc8d96）｜Simple Live 1.11.4 正式版
+
+- **本次完成：** 完善正式版说明并加入微信捐款码（同期版本记录涵盖 `2026-09-26` 至 `2026-09-28` 网页搜索跳转、扫码同步、WebDAV 恢复与安卓签名构建修复）。
+- **Git 提交：** `5fc8d96040c0fd7add123fff1b9c184cd1e88a32`（docs: 完善正式版说明并加入微信捐款码）
+
 ## 2026-09-28｜链接解析自动识别剪贴板
 
 - **本次完成：** 进入链接解析页时检查剪贴板，页面打开期间继续识别新复制的直播链接；识别成功后可选择打开直播间或留在当前页，同一段剪贴板内容仅提示一次。补齐抖音直播间页面地址解析，并避免无法解析的链接触发列表越界。

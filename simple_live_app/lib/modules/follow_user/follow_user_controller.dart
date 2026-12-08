@@ -1,6 +1,7 @@
 // ignore_for_file: invalid_use_of_protected_member
 
 import 'dart:async';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:simple_live_app/app/controller/base_controller.dart';
@@ -47,8 +48,14 @@ class FollowUserController extends BasePageController<FollowUser> {
     onUpdatedIndexedStream = EventBus.instance.listen(
       EventBus.kBottomNavigationBarClicked,
           (index) {
-        if (index == 1) {
-          scrollToTopOrRefresh();
+        if (index == 1 &&
+            scrollController.hasClients &&
+            scrollController.offset > 0) {
+          scrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.linear,
+          );
         }
       },
     );

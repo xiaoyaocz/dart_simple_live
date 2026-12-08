@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_easyrefresh/easy_refresh.dart';
 import 'package:get/get.dart';
 import 'package:remixicon/remixicon.dart';
 import 'package:simple_live_app/app/app_style.dart';
@@ -22,8 +21,6 @@ import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/widgets/filter_button.dart';
 import 'package:simple_live_app/widgets/follow_user_item.dart';
 import 'package:simple_live_app/widgets/rotating_refresh_button.dart';
-import 'package:simple_live_app/widgets/status/app_empty_widget.dart';
-import 'package:simple_live_app/widgets/status/app_error_widget.dart';
 
 class FollowUserPage extends StatefulWidget {
   const FollowUserPage({Key? key}) : super(key: key);
@@ -48,6 +45,9 @@ class _FollowUserPageState extends State<FollowUserPage>
     super.initState();
     _filterFade = AnimationController(vsync: this, value: 1);
     controller.restoreDefaultFilter();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) controller.refreshData();
+    });
     // 主导航缓存页面；返回关注页时也恢复默认，而非沿用临时筛选。
     if (Get.isRegistered<IndexedController>()) {
       final navigation = Get.find<IndexedController>();
@@ -315,93 +315,97 @@ class _FollowUserPageState extends State<FollowUserPage>
           controller.sortCategoryMembers(group.value, siteSort),
         ));
       }
+      final service = FollowService.instance;
+      final String? status;
+      if (service.updating.value) {
+        status = null;
+      } else if (controller.pageError.value) {
+        status = controller.errorMsg.value;
+      } else if (controller.pageEmpty.value) {
+        final unknownStatus = controller.filterMode.value.tag != '全部' &&
+            service.followList.any((item) => item.liveStatus.value == 0);
+        status = unknownStatus
+            ? '关注记录仍在，直播状态暂未获取。请使用左上角刷新按钮或切换“全部”。'
+            : '这里什么都没有';
+      } else {
+        status = null;
+      }
       return Stack(
         children: [
-          EasyRefresh(
-            header: MaterialHeader(
-              completeDuration: const Duration(milliseconds: 400),
-            ),
-            scrollController: controller.scrollController,
-            controller: controller.easyRefreshController,
-            firstRefresh: true,
-            onRefresh: controller.refreshData,
-            child: CustomScrollView(
-              slivers: [
-                for (final group in sortedGroups) ...[
-                  SliverToBoxAdapter(
-                    key: ValueKey('header-${group.key}'),
-                    child: Container(
-                      padding: AppStyle.edgeInsetsV8.copyWith(left: 16),
-                      color: Theme.of(context).scaffoldBackgroundColor,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '${group.key} ${group.value.length}人',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
+          CustomScrollView(
+            controller: controller.scrollController,
+            slivers: [
+              for (final group in sortedGroups) ...[
+                SliverToBoxAdapter(
+                  key: ValueKey('header-${group.key}'),
+                  child: Container(
+                    padding: AppStyle.edgeInsetsV8.copyWith(left: 16),
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${group.key} ${group.value.length}人',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
                   ),
-                  // 分组内容按行懒构建：关注量大时（几百上千条）如果整表一次性
-                  // 铺开，等于同时发起几百个图片请求 + 几百次解码，主线程卡住、
-                  // 内存和显存一起顶满，系统随后直接强杀进程。
-                  SliverLayoutBuilder(
-                    key: ValueKey('body-${group.key}'),
-                    builder: (context, constraints) {
-                      final members = group.value;
-                      if (members.isEmpty) {
-                        return const SliverToBoxAdapter(
-                            child: SizedBox.shrink());
-                      }
-                      final columns = count < 1 ? 1 : count;
-                      final available = constraints.crossAxisExtent;
-                      final width =
-                          (available - 12 * (columns - 1)) / columns;
-                      final rows = (members.length / columns).ceil();
-                      return SliverList.builder(
-                        itemCount: rows,
-                        itemBuilder: (context, index) {
-                          final start = index * columns;
-                          final end = start + columns > members.length
-                              ? members.length
-                              : start + columns;
-                          return Wrap(
-                            spacing: 12,
-                            children: [
-                              for (var i = start; i < end; i++)
-                                SizedBox(
-                                  key: ValueKey(members[i].id),
-                                  width: width,
-                                  child: _buildFollowItem(members[i]),
-                                ),
-                            ],
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ],
+                ),
+                // 分组内容按行懒构建：关注量大时（几百上千条）如果整表一次性
+                // 铺开，等于同时发起几百个图片请求 + 几百次解码，主线程卡住、
+                // 内存和显存一起顶满，系统随后直接强杀进程。
+                SliverLayoutBuilder(
+                  key: ValueKey('body-${group.key}'),
+                  builder: (context, constraints) {
+                    final members = group.value;
+                    if (members.isEmpty) {
+                      return const SliverToBoxAdapter(
+                          child: SizedBox.shrink());
+                    }
+                    final columns = count < 1 ? 1 : count;
+                    final available = constraints.crossAxisExtent;
+                    final width =
+                        (available - 12 * (columns - 1)) / columns;
+                    final rows = (members.length / columns).ceil();
+                    return SliverList.builder(
+                      itemCount: rows,
+                      itemBuilder: (context, index) {
+                        final start = index * columns;
+                        final end = start + columns > members.length
+                            ? members.length
+                            : start + columns;
+                        return Wrap(
+                          spacing: 12,
+                          children: [
+                            for (var i = start; i < end; i++)
+                              SizedBox(
+                                key: ValueKey(members[i].id),
+                                width: width,
+                                child: _buildFollowItem(members[i]),
+                              ),
+                          ],
+                        );
+                      },
+                    );
+                  },
+                ),
               ],
+            ],
+          ),
+          if (status != null)
+            IgnorePointer(
+              child: Center(
+                child: Padding(
+                  padding: AppStyle.edgeInsetsA12,
+                  child: Text(
+                    status,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 12, color: AppColors.secondaryText(context)),
+                  ),
+                ),
+              ),
             ),
-          ),
-          Offstage(
-            offstage: !controller.pageEmpty.value,
-            child: controller.filterMode.value.tag != '全部' &&
-                    !FollowService.instance.updating.value &&
-                    FollowService.instance.followList.any((item) => item.liveStatus.value == 0)
-                ? AppErrorWidget(
-                    errorMsg: '关注记录仍在，直播状态暂未获取，请重试或切换“全部”',
-                    onRefresh: () => controller.refreshData())
-                : AppEmptyWidget(onRefresh: () => controller.refreshData()),
-          ),
-          Offstage(
-            offstage: !controller.pageError.value,
-            child: AppErrorWidget(
-              errorMsg: controller.errorMsg.value,
-              onRefresh: () => controller.refreshData(),
-            ),
-          ),
         ],
       );
     });

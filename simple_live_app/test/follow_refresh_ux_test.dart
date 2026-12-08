@@ -646,6 +646,57 @@ void main() {
       }
     });
 
+    testWidgets('关注页只在标题栏刷新和显示进度', (tester) async {
+      Get.put<LocalStorageService>(_StubStorage({}));
+      Get.put<AppSettingsController>(_TestSettings());
+      final service =
+          Get.put<FollowService>(_WidgetFollowService()) as _WidgetFollowService;
+      final controller = Get.put(FollowUserController());
+      service.gate = Completer<FollowRefreshSummary>();
+
+      await tester.pumpWidget(const GetMaterialApp(home: FollowUserPage()));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      final button = find.byType(RotatingRefreshButton);
+      expect(button, findsOneWidget);
+      expect(service.manualCalls, 1, reason: '首开仍需刷新一次');
+      expect(find.byType(RefreshProgressIndicator), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(tester.getTopLeft(button).dy, lessThan(56));
+      final rotation = find.descendant(
+          of: button, matching: find.byType(RotationTransition));
+      final oldAngle = tester.widget<RotationTransition>(rotation).turns.value;
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.widget<RotationTransition>(rotation).turns.value,
+          isNot(oldAngle));
+
+      await tester.tap(button);
+      expect(service.manualCalls, 1, reason: '刷新中不能重复触发');
+      service.gate!.complete(FollowRefreshSummary.empty);
+      service.gate = null;
+      await tester.pumpAndSettle();
+
+      await tester.tapAt(tester.getCenter(find.text('这里什么都没有')));
+      await tester.dragFrom(const Offset(400, 150), const Offset(0, 350));
+      await tester.pumpAndSettle();
+      expect(service.manualCalls, 1, reason: '空占位和下拉都不触发刷新');
+
+      controller.errorMsg.value = '获取失败';
+      controller.pageError.value = true;
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getCenter(find.textContaining('获取失败')));
+      await tester.pumpAndSettle();
+      expect(service.manualCalls, 1, reason: '错误占位不触发刷新');
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(service.manualCalls, 2);
+    }, variant: TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.android,
+    }));
+
     testWidgets('FollowUserItem 普通卡片响应 lastRefreshRevision 与状态变更增量更新',
         (tester) async {
       Get.put<LocalStorageService>(_StubStorage({}));

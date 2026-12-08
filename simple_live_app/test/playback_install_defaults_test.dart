@@ -27,8 +27,13 @@ void main() {
     expect(settings.qualityLevelCellular.value, 2);
     expect(settings.preferNativeFrameRate.value, isFalse);
     expect(settings.windowsSuperResolution.value, isTrue);
-    expect(settings.mobileDeband.value, isFalse);
-    expect(settings.mobileInterpolation.value, isFalse);
+    expect(settings.windowsAudioCoexistence.value, isTrue);
+    expect(settings.windowsAudioOutput.value, 'auto');
+    expect(settings.webDavWifiOnly.value, isFalse);
+    expect(settings.backgroundPauseDanmaku.value, isTrue);
+    expect(settings.autoRotateFullScreen.value, isFalse);
+    expect(settings.weakNetworkAutoDowngrade.value, isFalse);
+    expect(settings.performanceMode.value, 0);
   });
 
   test('升级保留弹幕偏好，播放按源码中的自动策略执行', () async {
@@ -61,16 +66,33 @@ void main() {
     expect(settings.streamRouteProbeEnable.value, isTrue);
     expect(settings.backgroundAudioOnly.value, isTrue);
     expect(settings.playerForceHttps.value, isFalse);
+    expect(settings.weakNetworkAutoDowngrade.value, isFalse);
     expect(storage.settingsBox.get(LocalStorageService.kQualityLevel), 0);
 
     settings.setWindowsSuperResolution(false);
-    settings.setMobileDeband(true);
-    settings.setMobileInterpolation(true);
     expect(storage.getValue(LocalStorageService.kWindowsSuperResolution, true),
         isFalse);
-    expect(storage.getValue(LocalStorageService.kMobileDeband, false), isTrue);
-    expect(storage.getValue(LocalStorageService.kMobileInterpolation, false),
-        isTrue);
+
+    settings.setWindowsAudioCoexistence(false);
+    expect(storage.getValue(LocalStorageService.kWindowsAudioCoexistence, true),
+        isFalse);
+
+    settings.setWindowsAudioOutput('openal');
+    expect(storage.getValue(LocalStorageService.kWindowsAudioOutput, 'auto'),
+        'openal');
+    settings.setWindowsAudioOutput('invalid');
+    expect(settings.windowsAudioOutput.value, 'auto');
+    expect(storage.getValue(LocalStorageService.kWindowsAudioOutput, 'openal'),
+        'auto');
+
+    settings.setWeakNetworkAutoDowngrade(true);
+    expect(
+      storage.getValue(LocalStorageService.kWeakNetworkAutoDowngrade, false),
+      isTrue,
+    );
+
+    settings.setPerformanceMode(1);
+    expect(storage.getValue(LocalStorageService.kPerformanceMode, 0), 1);
   });
 
   test('手机加载电脑导入配置继续使用自动驱动与64MB缓冲，不改写原存储', () async {

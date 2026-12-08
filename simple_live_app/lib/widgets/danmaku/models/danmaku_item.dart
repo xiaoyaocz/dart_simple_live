@@ -1,15 +1,18 @@
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import '../inline_image_slot.dart';
 
 import 'package:simple_live_app/widgets/danmaku/models/danmaku_content_item.dart';
-import 'package:simple_live_app/widgets/danmaku/utils/utils.dart';
 
 class DanmakuItem<T> {
   bool _imagesActive = true;
+  bool _disposed = false;
   List<InlineImageSlot>? _inlineImages;
   final VoidCallback? onImageChanged;
+  final ValueChanged<DanmakuItem<T>>? onRasterInvalidated;
   String? fontFamily;
+  bool get isDisposed => _disposed;
   int get inlineImageCount => _inlineImages?.length ?? 0;
   int get loadedInlineImageCount =>
       _inlineImages?.where((e) => e.loaded).length ?? 0;
@@ -51,7 +54,28 @@ class DanmakuItem<T> {
   void updateSelfSend(bool value) {
     if (content.type == DanmakuItemType.special || content.selfSend == value) return;
     content.selfSend = value;
-    dispose(); // Releases both the old raster and its shifted inline-image slots.
+    clearRaster();
+    onRasterInvalidated?.call(this);
+    onImageChanged?.call();
+  }
+
+  /// Releases raster & inline slots when layout/style changed without retiring the item.
+  void clearRaster() {
+    for (final slot in _inlineImages ?? <InlineImageSlot>[]) {
+      slot.dispose();
+    }
+    _inlineImages = null;
+    image?.dispose();
+    image = null;
+  }
+
+  void attachImage(ui.Image newImage) {
+    if (_disposed) {
+      newImage.dispose();
+      return;
+    }
+    image?.dispose();
+    image = newImage;
     onImageChanged?.call();
   }
 
@@ -64,12 +88,8 @@ class DanmakuItem<T> {
   }
 
   void dispose() {
-    for (final slot in _inlineImages ?? <InlineImageSlot>[]) {
-      slot.dispose();
-    }
-    _inlineImages = null;
-    image?.dispose();
-    image = null;
+    _disposed = true;
+    clearRaster();
   }
 
   DanmakuItem({
@@ -81,6 +101,7 @@ class DanmakuItem<T> {
     this.image,
     this.drawTick,
     this.onImageChanged,
+    this.onRasterInvalidated,
     this.fontFamily,
   });
 
@@ -106,45 +127,6 @@ class DanmakuItem<T> {
                   fontFamily: fontFamily),
               onChanged: () => onImageChanged?.call())
       ];
-    }
-  }
-
-  void drawParagraphIfNeeded(
-    double fontSize,
-    int fontWeight,
-    double strokeWidth,
-    double devicePixelRatio,
-  ) {
-    if (image == null) {
-      final paragraph = DmUtils.generateParagraph(
-        content: content,
-        fontSize: fontSize,
-        fontWeight: fontWeight,
-        fontFamily: fontFamily,
-      );
-      initializeInlineImages(paragraph, fontSize, strokeWidth);
-      image = DmUtils.recordDanmakuImage(
-        contentParagraph: paragraph,
-        content: content,
-        fontSize: fontSize,
-        fontWeight: fontWeight,
-        strokeWidth: strokeWidth,
-        devicePixelRatio: devicePixelRatio,
-        fontFamily: fontFamily,
-      );
-      width = paragraph.maxIntrinsicWidth +
-          strokeWidth +
-          (content.selfSend ? 4.0 : 0.0);
-      height = paragraph.height + strokeWidth;
-      paragraph.dispose();
-    } else if (_inlineImages == null && content.spans != null) {
-      final paragraph = DmUtils.generateParagraph(
-          content: content,
-          fontSize: fontSize,
-          fontWeight: fontWeight,
-          fontFamily: fontFamily);
-      initializeInlineImages(paragraph, fontSize, strokeWidth);
-      paragraph.dispose();
     }
   }
 

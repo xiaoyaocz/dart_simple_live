@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:simple_live_app/app/app_style.dart';
@@ -12,7 +13,8 @@ class HomePage extends GetView<HomeController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         titleSpacing: 8,
         title: TabBar(
           controller: controller.tabController,

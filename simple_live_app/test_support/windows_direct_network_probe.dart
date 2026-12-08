@@ -6,7 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:simple_live_core/simple_live_core.dart';
-import 'package:simple_live_app/services/windows_direct_network.dart';
+import 'package:simple_live_app/services/direct_network.dart';
 import 'package:simple_live_app/services/search_web_session.dart';
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -19,7 +19,7 @@ class Paths extends PathProviderPlatform {
 }
 
 Future<void> main(List<String> args) async {
-  WindowsDirectNetwork.initialize();
+  DirectNetwork.initialize();
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   final log = File(args[0]);

@@ -21,8 +21,24 @@ class NativePlaybackEvents {
   late Pointer<mpv_handle> _client;
   Timer? _poll;
   (int, int)? _target;
+  bool _paused = false;
 
   bool get tracking => _target != null;
+
+  void setPaused(bool paused) {
+    if (_paused == paused) return;
+    _paused = paused;
+    if (paused) {
+      _poll?.cancel();
+      _poll = null;
+      return;
+    }
+    if (_client != nullptr && _target != null) {
+      _poll?.cancel();
+      _poll = Timer.periodic(const Duration(milliseconds: 100), (_) => _drain());
+      _drain();
+    }
+  }
 
   void reset() {
     _target = null;
@@ -35,6 +51,10 @@ class NativePlaybackEvents {
     if (_client == nullptr) return;
     _poll?.cancel();
     _target = (revision, entryId);
+    if (_paused) {
+      _poll = null;
+      return;
+    }
     _poll = Timer.periodic(const Duration(milliseconds: 100), (_) => _drain());
     _drain();
   }

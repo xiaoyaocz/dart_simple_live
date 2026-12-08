@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:get/get.dart';
@@ -6,6 +7,7 @@ import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
+import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/widgets/async_cached_network_image_provider.dart';
 import 'package:simple_live_app/widgets/net_image.dart';
 import 'package:simple_live_app/widgets/room_entry_warmup.dart';
@@ -62,6 +64,7 @@ class FollowUserItem extends StatelessWidget {
   final Function()? onLongPress;
   final bool playing;
   final FollowUserItemCompactStyle? compactStyle;
+  final ValueListenable<bool>? deferAvatarFetch;
   const FollowUserItem({
     required this.item,
     this.onRemove,
@@ -69,6 +72,7 @@ class FollowUserItem extends StatelessWidget {
     this.onLongPress,
     this.playing = false,
     this.compactStyle,
+    this.deferAvatarFetch,
     Key? key,
   }) : super(key: key);
 
@@ -78,6 +82,7 @@ class FollowUserItem extends StatelessWidget {
     if (compactStyle != null) {
       return _buildCompactCard(context, site, compactStyle!);
     }
+    final secondaryText = AppColors.secondaryText(context);
     final tile = ListTile(
       contentPadding: AppStyle.edgeInsetsL16.copyWith(right: 4),
       leading: NetImage(
@@ -108,7 +113,9 @@ class FollowUserItem extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: item.liveStatus.value == 2
                               ? Colors.green
-                              : Colors.grey,
+                              : (Theme.of(context).brightness == Brightness.dark
+                                  ? Colors.grey
+                                  : Theme.of(context).colorScheme.outline),
                           borderRadius: AppStyle.radius12,
                         ),
                       ),
@@ -119,7 +126,7 @@ class FollowUserItem extends StatelessWidget {
                           fontSize: 12,
                           fontWeight: FontWeight.normal,
                           color:
-                              item.liveStatus.value == 2 ? null : Colors.grey,
+                              item.liveStatus.value == 2 ? null : secondaryText,
                         ),
                       ),
                     ],
@@ -140,9 +147,9 @@ class FollowUserItem extends StatelessWidget {
           AppStyle.hGap4,
           Text(
             site.name,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
-              color: Colors.grey,
+              color: secondaryText,
             ),
             overflow: TextOverflow.ellipsis,
           ),
@@ -158,19 +165,27 @@ class FollowUserItem extends StatelessWidget {
                 ),
               ),
             )
-          else if (item.liveStatus.value == 2 && item.liveStartTime != null)
-            Padding(
-              padding: AppStyle.edgeInsetsL8,
-              child: Text(
-                '开播了${formatLiveDuration(item.liveStartTime)}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.grey,
-                  // 与浮层紧凑卡片保持一致：时间文本字宽固定，避免跳字晃动。
-                  fontFeatures: [ui.FontFeature.tabularFigures()],
+          else
+            Obx(() {
+              if (Get.isRegistered<FollowService>()) {
+                FollowService.instance.lastRefreshRevision.value;
+              }
+              if (item.liveStatus.value != 2 || item.liveStartTime == null) {
+                return const SizedBox.shrink();
+              }
+              return Padding(
+                padding: AppStyle.edgeInsetsL8,
+                child: Text(
+                  '开播了${formatLiveDuration(item.liveStartTime)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: secondaryText,
+                    // 与浮层紧凑卡片保持一致：时间文本字宽固定，避免跳字晃动。
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
-            ),
+              );
+            }),
         ],
       ),
       trailing: playing
@@ -205,44 +220,60 @@ class FollowUserItem extends StatelessWidget {
     final dotSize = style.avatarSize >= 42 ? 7.5 : 6.5;
     final cardColor = style.glassSurface
         ? (playing
-            ? colorScheme.primary.withAlpha(isDark ? 76 : 42)
+            ? (isDark
+                ? colorScheme.primary.withAlpha(76)
+                : AppColors.lightSelected.withAlpha(220))
             : (isDark
                 ? const Color.fromARGB(120, 26, 33, 46)
-                : Colors.white.withAlpha(165)))
+                : AppColors.lightSurface.withAlpha(215)))
         : (playing
-            ? colorScheme.primary.withAlpha(30)
-            : (style.outlined
-                ? colorScheme.surfaceContainerHighest.withAlpha(70)
-                : colorScheme.surfaceContainerHighest.withAlpha(34)));
+            ? (isDark
+                ? colorScheme.primary.withAlpha(30)
+                : AppColors.lightSelected)
+            : (isDark
+                ? (style.outlined
+                    ? colorScheme.surfaceContainerHighest.withAlpha(70)
+                    : colorScheme.surfaceContainerHighest.withAlpha(34))
+                : (style.outlined
+                    ? AppColors.lightHover.withAlpha(110)
+                    : Colors.transparent)));
     final cardBorder = style.glassSurface
         ? Border.all(
             color: playing
-                ? colorScheme.primary.withAlpha(isDark ? 195 : 150)
+                ? (isDark
+                    ? colorScheme.primary.withAlpha(195)
+                    : AppColors.lightAccent)
                 : (isDark
                     ? Colors.white.withAlpha(24)
-                    : Colors.black.withAlpha(18)),
+                    : AppColors.lightDivider),
             width: playing ? 1.1 : 0.6,
           )
         : (playing
             ? Border.all(
-                color: colorScheme.primary.withAlpha(115),
+                color: isDark
+                    ? colorScheme.primary.withAlpha(115)
+                    : AppColors.lightAccent,
                 width: 1.0,
               )
             : (style.outlined
                 ? Border.all(
-                    color: theme.dividerColor.withAlpha(28),
+                    color: isDark
+                        ? theme.dividerColor.withAlpha(28)
+                        : AppColors.lightDivider,
                     width: 0.8,
                   )
                 : null));
     final titleColor = style.glassSurface
-        ? (isDark ? Colors.white.withAlpha(248) : const Color(0xFF111827))
+        ? (isDark ? Colors.white.withAlpha(248) : AppColors.lightText)
         : null;
     final metaColor = style.glassSurface
-        ? (isDark ? Colors.white.withAlpha(196) : Colors.black.withAlpha(160))
-        : Colors.grey;
+        ? (isDark ? Colors.white.withAlpha(196) : AppColors.lightSecondaryText)
+        : AppColors.secondaryText(context);
     final hoverColor = style.glassSurface
-        ? (isDark ? Colors.white.withAlpha(28) : Colors.white.withAlpha(215))
-        : colorScheme.onSurface.withAlpha(16);
+        ? (isDark
+            ? Colors.white.withAlpha(28)
+            : AppColors.lightHover.withAlpha(225))
+        : (isDark ? colorScheme.onSurface.withAlpha(16) : AppColors.lightHover);
 
     final avatar = NetImage(
       item.face,
@@ -252,6 +283,7 @@ class FollowUserItem extends StatelessWidget {
       resizeToWidth: true,
       cacheWidth: kFollowAvatarCacheWidth,
       asyncDiskCache: true,
+      deferFetch: deferAvatarFetch,
     );
 
     final card = Ink(
@@ -274,7 +306,9 @@ class FollowUserItem extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: Colors.white.withAlpha(isDark ? 36 : 140),
+                      color: isDark
+                          ? Colors.white.withAlpha(36)
+                          : AppColors.lightDivider,
                       width: 0.8,
                     ),
                   ),
@@ -285,6 +319,9 @@ class FollowUserItem extends StatelessWidget {
               SizedBox(width: style.avatarSpacing),
               Expanded(
                 child: Obx(() {
+                  if (Get.isRegistered<FollowService>()) {
+                    FollowService.instance.lastRefreshRevision.value;
+                  }
                   final status = item.liveStatus.value;
                   final liveDurationText =
                       status == 2 && item.liveStartTime != null
@@ -316,7 +353,11 @@ class FollowUserItem extends StatelessWidget {
                               width: dotSize,
                               height: dotSize,
                               decoration: BoxDecoration(
-                                color: status == 2 ? Colors.green : Colors.grey,
+                                color: status == 2
+                                    ? Colors.green
+                                    : (isDark
+                                        ? Colors.grey
+                                        : colorScheme.outline),
                                 borderRadius: AppStyle.radius12,
                               ),
                             ),
@@ -330,11 +371,11 @@ class FollowUserItem extends StatelessWidget {
                                       ? (status == 2
                                           ? (isDark
                                               ? Colors.white.withAlpha(220)
-                                              : const Color(0xFF111827))
+                                              : colorScheme.onSurface)
                                           : (isDark
                                               ? Colors.white.withAlpha(150)
-                                              : Colors.grey))
-                                      : (status == 2 ? null : Colors.grey),
+                                              : metaColor))
+                                      : (status == 2 ? null : metaColor),
                                 ),
                               ),
                             ],

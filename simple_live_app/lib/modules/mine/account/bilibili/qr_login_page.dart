@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -10,7 +11,7 @@ class BiliBiliQRLoginPage extends GetView<BiliBiliQRLoginController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("哔哩哔哩账号登录")),
+      appBar: appTopBar(context, title: const Text("哔哩哔哩账号登录")),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.center,

@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:remixicon/remixicon.dart';
@@ -13,7 +14,8 @@ class RemoteSyncWebDAVPage extends GetView<RemoteSyncWebDAVController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("WebDAV同步"),
       ),
       body: ListView(
@@ -98,6 +100,16 @@ class RemoteSyncWebDAVPage extends GetView<RemoteSyncWebDAVController> {
                           onChanged: controller.isSyncing.value
                               ? null
                               : controller.setAutoSyncEnabled,
+                        ),
+                        AppStyle.divider,
+                        SwitchListTile(
+                          secondary: const Icon(Icons.wifi),
+                          title: const Text("仅 Wi-Fi 自动同步"),
+                          subtitle: const Text("移动流量下暂存变更，连接 Wi-Fi 后自动上传"),
+                          value: controller.webDavWifiOnly,
+                          onChanged: controller.isSyncing.value
+                              ? null
+                              : controller.setWebDavWifiOnly,
                         ),
                       ],
               ),

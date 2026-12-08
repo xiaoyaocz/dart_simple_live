@@ -30,23 +30,7 @@ class MobileVideoQuality {
     'linear-downscaling': 'yes',
     'dither-depth': 'auto',
     'tone-mapping': 'bt.2446a',
-  };
-
-  static const Map<String, String> androidDebandProperties = <String, String>{
-    'fbo-format': 'rgba8',
-    'deband': 'yes',
-    'deband-iterations': '1',
-    'deband-threshold': '35',
-    'deband-range': '16',
-    'deband-grain': '0',
-  };
-
-  static const Map<String, String> debandProperties = <String, String>{
-    'deband': 'yes',
-    'deband-iterations': '1',
-    'deband-threshold': '35',
-    'deband-range': '16',
-    'deband-grain': '12',
+    'deband': 'no',
   };
 
   /// Applies the shared mobile video/audio baseline to [native].
@@ -60,22 +44,6 @@ class MobileVideoQuality {
     }
     if (isAndroid) {
       await native.setProperty('ao', androidAudioOutput);
-    }
-  }
-
-  /// Enables or disables lightweight debanding on mobile.
-  static Future<void> applyDeband(
-    NativePlayer native, {
-    required bool enabled,
-    bool isAndroid = false,
-  }) async {
-    if (!enabled) {
-      await native.setProperty('deband', 'no');
-      return;
-    }
-    final properties = isAndroid ? androidDebandProperties : debandProperties;
-    for (final entry in properties.entries) {
-      await native.setProperty(entry.key, entry.value);
     }
   }
 }

@@ -2421,6 +2421,7 @@ class NativePlayer extends PlatformPlayer {
         // OpenSL ES audio output seems to be broken on some of these.
         else if (AndroidHelper.isEmulator && AndroidHelper.APILevel <= 25)
           'ao': 'null',
+        if (Platform.isWindows) 'audio-exclusive': 'no',
         'subs-fallback': 'yes',
         'subs-with-matching-audio': 'yes',
       };

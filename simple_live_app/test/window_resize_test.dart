@@ -1,12 +1,15 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/live_room_page.dart';
 import 'package:simple_live_app/services/window_appearance_controller.dart';
 import 'package:simple_live_app/widgets/live_message_content.dart';
+import 'package:simple_live_app/widgets/mobile_material_background.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
 class _Settings extends AppSettingsController {
@@ -78,19 +81,27 @@ class _Page extends LiveRoomPage {
   }
 }
 
+class _RealChatAreaPage extends LiveRoomPage {
+  const _RealChatAreaPage(this.room);
+  final _Room room;
+  @override
+  LiveRoomController get controller => room;
+  @override
+  Widget buildFollowList() => const SizedBox();
+  @override
+  Widget buildSettings() => const SizedBox();
+}
+
 void main() {
   setUp(() => Get.put<AppSettingsController>(_Settings()));
   tearDown(() => Get.reset());
 
-  testWidgets('Windows 五种浅色材质下聊天文字对比度稳定', (tester) async {
+  testWidgets('Windows与Android深浅色五种材质下聊天文字对比度与可读性稳定', (tester) async {
     final room = _Room();
     addTearDown(room.scrollController.dispose);
     final page = _Page(room);
     final settings = Get.find<AppSettingsController>();
     settings.chatTextSize.value = 18;
-    settings.chatBubbleStyle.value = true;
-    final appearance = WindowAppearanceController(isWindows: true);
-    final theme = ThemeData(platform: TargetPlatform.windows);
     final systemMessage = LiveMessage(
       type: LiveMessageType.chat,
       userName: 'LiveSysMessage',
@@ -99,68 +110,175 @@ void main() {
     );
     final chatMessage = LiveMessage(
       type: LiveMessageType.chat,
-      userName: '观众',
+      userName: ' 观众 \n ',
       message: '多行弹幕正文',
+      color: LiveMessageColor.white,
+    );
+    final blankNameMessage = LiveMessage(
+      type: LiveMessageType.chat,
+      userName: '  \n  ',
+      message: '无昵称正文',
       color: LiveMessageColor.white,
     );
     final chatList = Builder(
       builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           page.buildMessageItem(context, systemMessage),
           page.buildMessageItem(context, chatMessage),
+          page.buildMessageItem(context, blankNameMessage),
         ],
       ),
     );
-    double contrast(Color foreground, Color background) =>
-        (background.computeLuminance() + .05) /
-        (foreground.computeLuminance() + .05);
+    double contrast(Color foreground, Color background) {
+      final l1 = foreground.computeLuminance() + .05;
+      final l2 = background.computeLuminance() + .05;
+      return math.max(l1, l2) / math.min(l1, l2);
+    }
 
-    for (final material in WindowMaterial.values) {
+    Future<void> verifyMatrix({
+      required TargetPlatform platform,
+      required Brightness brightness,
+      required WindowMaterial material,
+    }) async {
+      final isDark = brightness == Brightness.dark;
+      final baseTheme =
+          (isDark ? AppStyle.darkTheme : AppStyle.lightTheme).copyWith(
+        platform: platform,
+      );
+      final appearance = WindowAppearanceController(
+        isWindows: platform == TargetPlatform.windows,
+        isAndroid: platform == TargetPlatform.android,
+      );
       appearance.effective.value = material;
+
+      for (final bubbleOn in [true, false]) {
+        settings.chatBubbleStyle.value = bubbleOn;
+        final chatArea = page.buildOfficialChatArea(chatList);
+        final host = platform == TargetPlatform.windows
+            ? ColoredBox(
+                color: appearance.tint(baseTheme),
+                child: chatArea,
+              )
+            : MobileMaterialBackground(
+                controller: appearance,
+                child: chatArea,
+              );
+        await tester.pumpWidget(MaterialApp(
+          theme: appearance.theme(baseTheme),
+          home: Material(
+            type: MaterialType.transparency,
+            child: host,
+          ),
+        ));
+        await tester.pumpAndSettle();
+        final panel = tester.widget<ColoredBox>(
+          find
+              .ancestor(
+                  of: find.byWidget(chatList),
+                  matching: find.byType(ColoredBox))
+              .first,
+        );
+        expect(panel.color, ChatPanelPalette.fromDark(isDark).surface);
+        expect(panel.color.a, 1);
+
+        final contents = find.byType(LiveMessageContent);
+        expect(contents, findsNWidgets(2));
+        final richTexts = tester
+            .widgetList<Text>(
+              find.descendant(of: contents, matching: find.byType(Text)),
+            )
+            .toList();
+        final chatSpan = richTexts[0].textSpan! as TextSpan;
+        final blankSpan = richTexts[1].textSpan! as TextSpan;
+        expect(chatSpan.toPlainText(), '观众：多行弹幕正文');
+        expect(blankSpan.toPlainText(), '无昵称正文');
+
+        final nickname = chatSpan.style!;
+        final body = (chatSpan.children!.single as TextSpan).style!;
+        final system = tester.widget<Text>(find.text('弹幕已连接')).style!;
+        expect(nickname.fontSize, 18);
+        expect(body.fontSize, 18);
+        expect(system.fontSize, 18);
+        expect(nickname.height, greaterThanOrEqualTo(1.4));
+        expect(body.height, greaterThanOrEqualTo(1.4));
+        expect(system.height, greaterThanOrEqualTo(1.4));
+
+        expect(contrast(nickname.color!, panel.color), greaterThanOrEqualTo(6.5));
+        expect(contrast(body.color!, panel.color), greaterThanOrEqualTo(12.0));
+        expect(contrast(system.color!, panel.color), greaterThanOrEqualTo(6.0));
+
+        if (bubbleOn) {
+          final bubble = tester.widget<Container>(
+            find
+                .ancestor(of: contents.first, matching: find.byType(Container))
+                .first,
+          );
+          final decoration = bubble.decoration! as BoxDecoration;
+          final bubbleColor = decoration.color!;
+          expect(bubbleColor.a, 1);
+          expect(bubbleColor, isNot(panel.color));
+          expect(decoration.border, isNotNull);
+          expect((decoration.border! as Border).top.width, 1.0);
+          expect(contrast(nickname.color!, bubbleColor),
+              greaterThanOrEqualTo(6.5));
+          expect(contrast(body.color!, bubbleColor),
+              greaterThanOrEqualTo(12.0));
+        } else {
+          expect(
+            find.ancestor(of: contents, matching: find.byType(Container)),
+            findsNothing,
+          );
+        }
+      }
+    }
+
+    for (final platform in [TargetPlatform.windows, TargetPlatform.android]) {
+      for (final brightness in Brightness.values) {
+        for (final material in WindowMaterial.values) {
+          await verifyMatrix(
+            platform: platform,
+            brightness: brightness,
+            material: material,
+          );
+        }
+      }
+    }
+  });
+
+  testWidgets('聊天TabBar在深浅模式下均具备不透明背景容器', (tester) async {
+    final room = _Room();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      room.scrollController.dispose();
+    });
+    final realPage = _RealChatAreaPage(room);
+    for (final brightness in Brightness.values) {
+      final isDark = brightness == Brightness.dark;
+      final palette = ChatPanelPalette.fromDark(isDark);
       await tester.pumpWidget(MaterialApp(
-        theme: appearance.theme(theme),
-        home: ColoredBox(
-          color: appearance.tint(theme),
-          child: page.buildOfficialChatArea(chatList),
+        theme: isDark ? AppStyle.darkTheme : AppStyle.lightTheme,
+        home: Scaffold(
+          body: Column(
+            children: [realPage.buildMessageArea()],
+          ),
         ),
       ));
-      final panel = tester.widget<ColoredBox>(
+      await tester.pumpAndSettle();
+      final tabBarFinder = find.byType(TabBar);
+      expect(tabBarFinder, findsOneWidget);
+      final tabBar = tester.widget<TabBar>(tabBarFinder);
+      expect(tabBar.labelColor, palette.tabSelected);
+      expect(tabBar.unselectedLabelColor, palette.tabUnselected);
+      final box = tester.widget<DecoratedBox>(
         find
-            .ancestor(
-                of: find.byWidget(chatList), matching: find.byType(ColoredBox))
+            .ancestor(of: tabBarFinder, matching: find.byType(DecoratedBox))
             .first,
       );
-      final content = find.byType(LiveMessageContent);
-      final bubble = tester.widget<Container>(
-        find.ancestor(of: content, matching: find.byType(Container)).first,
-      );
-      final bubbleColor = (bubble.decoration! as BoxDecoration).color!;
-      final rich = tester.widget<Text>(
-        find.descendant(of: content, matching: find.byType(Text)),
-      );
-      final span = rich.textSpan! as TextSpan;
-      final nickname = span.style!;
-      final body = (span.children!.single as TextSpan).style!;
-      final system = tester.widget<Text>(find.text('弹幕已连接')).style!;
-      expect(panel.color.a, 1);
-      expect(bubbleColor.a, 1);
-      for (final background in [panel.color, bubbleColor]) {
-        expect(
-            contrast(nickname.color!, background), greaterThanOrEqualTo(4.5));
-        expect(contrast(body.color!, background), greaterThanOrEqualTo(4.5));
-      }
-      expect(contrast(system.color!, panel.color), greaterThanOrEqualTo(4.5));
-      expect(nickname.fontSize, 18);
-      expect(nickname.height, greaterThan(1.2));
+      final decoration = box.decoration as BoxDecoration;
+      expect(decoration.color, palette.tabBarSurface);
+      expect(decoration.color!.a, 1);
     }
-    settings.chatBubbleStyle.value = false;
-    await tester.pump();
-    expect(
-        find.ancestor(
-          of: find.byType(LiveMessageContent),
-          matching: find.byType(Container),
-        ),
-        findsNothing);
   });
 
   Future<_Page> mount(WidgetTester tester) async {

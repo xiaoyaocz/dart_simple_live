@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'package:simple_live_app/app/log.dart';
+import 'package:simple_live_app/app/utils/error_message_formatter.dart';
 
 import 'package:flutter_easyrefresh/easy_refresh.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -39,12 +40,12 @@ class BaseController extends GetxController {
       pageError.value = true;
       errorMsg.value = msg;
     } else {
-      SmartDialog.showToast(exceptionToString(msg));
+      SmartDialog.showToast(msg);
     }
   }
 
   String exceptionToString(Object exception) {
-    return exception.toString().replaceAll("Exception:", "");
+    return formatUserFriendlyError(exception);
   }
 
   void onLogin() {}
@@ -107,7 +108,7 @@ class BasePageController<T> extends BaseController {
   }
 
   void scrollToTopOrRefresh() {
-    if (scrollController.offset > 0) {
+    if (scrollController.hasClients && scrollController.offset > 0) {
       scrollController.animateTo(
         0,
         duration: const Duration(milliseconds: 200),

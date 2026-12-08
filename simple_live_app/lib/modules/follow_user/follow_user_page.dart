@@ -1,7 +1,9 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_easyrefresh/easy_refresh.dart';
 import 'package:get/get.dart';
 import 'package:remixicon/remixicon.dart';
@@ -19,6 +21,7 @@ import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/widgets/filter_button.dart';
 import 'package:simple_live_app/widgets/follow_user_item.dart';
+import 'package:simple_live_app/widgets/rotating_refresh_button.dart';
 import 'package:simple_live_app/widgets/status/app_empty_widget.dart';
 import 'package:simple_live_app/widgets/status/app_error_widget.dart';
 
@@ -145,10 +148,11 @@ class _FollowUserPageState extends State<FollowUserPage>
 
   @override
   Widget build(BuildContext context) {
-    var count = MediaQuery.of(context).size.width ~/ 500;
+    var count = MediaQuery.sizeOf(context).width ~/ 500;
     if (count < 1) count = 1;
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("关注用户"),
         actions: [
           if (Platform.isWindows)
@@ -235,23 +239,13 @@ class _FollowUserPageState extends State<FollowUserPage>
           ),
         ],
         leading: Obx(
-          () => FollowService.instance.updating.value
-              ? const IconButton(
-                  onPressed: null,
-                  icon: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                    ),
-                  ),
-                )
-              : IconButton(
-                  onPressed: () {
-                    controller.refreshData();
-                  },
-                  icon: const Icon(Icons.refresh),
-                ),
+          () => RotatingRefreshButton(
+            refreshing: FollowService.instance.updating.value,
+            tooltip: '刷新关注列表',
+            onPressed: () {
+              controller.refreshData();
+            },
+          ),
         ),
       ),
       body: Column(
@@ -423,8 +417,68 @@ class _FollowUserPageState extends State<FollowUserPage>
       onTap: () {
         AppNavigator.toLiveRoomDetail(site: site, roomId: item.roomId);
       },
-      onLongPress: () {
-        setFollowTagDialog(item);
+      onLongPress: _mobile
+          ? () => _showFollowQuickActionsSheet(item, site)
+          : () {
+              setFollowTagDialog(item);
+            },
+    );
+  }
+
+  Future<void> _showFollowQuickActionsSheet(FollowUser item, Site site) async {
+    HapticFeedback.mediumImpact();
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final errorColor = Theme.of(sheetContext).colorScheme.error;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  item.userName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(site.name),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Remix.live_line),
+                title: const Text('进入直播间'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  AppNavigator.toLiveRoomDetail(
+                    site: site,
+                    roomId: item.roomId,
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Remix.price_tag_3_line),
+                title: const Text('设置分组标签'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  setFollowTagDialog(item);
+                },
+              ),
+              ListTile(
+                leading: Icon(Remix.dislike_line, color: errorColor),
+                title: Text(
+                  '取消关注',
+                  style: TextStyle(color: errorColor),
+                ),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  controller.removeItem(item);
+                },
+              ),
+            ],
+          ),
+        );
       },
     );
   }
@@ -500,7 +554,8 @@ class _FollowUserPageState extends State<FollowUserPage>
                           decoration: BoxDecoration(
                             border: Border(
                               bottom: BorderSide(
-                                  color: Colors.grey.shade300, width: 1.0),
+                                  color: Theme.of(context).dividerColor,
+                                  width: 1.0),
                             ),
                           ),
                           child: RadioListTile<FollowUserTag>(
@@ -584,7 +639,7 @@ class _FollowUserPageState extends State<FollowUserPage>
         ),
         content: SingleChildScrollView(
           padding: EdgeInsets.only(
-              bottom: MediaQuery.of(Get.context!).viewInsets.bottom),
+              bottom: MediaQuery.viewInsetsOf(Get.context!).bottom),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -603,7 +658,7 @@ class _FollowUserPageState extends State<FollowUserPage>
                   contentPadding: AppStyle.edgeInsetsA12,
                   enabledBorder: OutlineInputBorder(
                     borderSide: BorderSide(
-                      color: Colors.grey.withAlpha(51),
+                      color: Theme.of(Get.context!).colorScheme.outlineVariant,
                     ),
                   ),
                 ),

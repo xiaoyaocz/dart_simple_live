@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -16,7 +17,8 @@ class FollowSettingsPage extends GetView<AppSettingsController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("关注设置"),
       ),
       body: ListView(
@@ -87,7 +89,7 @@ class FollowSettingsPage extends GetView<AppSettingsController> {
                       subtitle: "0 = 自动根据 CPU 核心数优化（推荐），或手动设置 1-20",
                       value: displayValue,
                       onTap: () {
-                        showConcurrencyDialog();
+                        showConcurrencyDialog(context);
                       },
                     );
                   },
@@ -125,7 +127,7 @@ class FollowSettingsPage extends GetView<AppSettingsController> {
     FollowService.instance.initTimer();
   }
 
-  void showConcurrencyDialog() {
+  void showConcurrencyDialog(BuildContext context) {
     var currentValue = controller.updateFollowThreadCount.value;
     var cpuCount = Platform.numberOfProcessors;
     var autoValue = (cpuCount * 2.5).round().clamp(4, 20);
@@ -139,11 +141,11 @@ class FollowSettingsPage extends GetView<AppSettingsController> {
           children: [
             Text(
               "CPU 核心数: $cpuCount",
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: TextStyle(fontSize: 12, color: AppColors.secondaryText(context)),
             ),
             Text(
               "自动推荐值: $autoValue",
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: TextStyle(fontSize: 12, color: AppColors.secondaryText(context)),
             ),
             const SizedBox(height: 16),
             const Text(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
@@ -73,9 +74,42 @@ class AsyncCachedNetworkImageProvider
   static final Map<String, Future<Uint8List>> _inflight =
       <String, Future<Uint8List>>{};
 
+  /// 磁盘图片缓存最大空间预算（160 MB）
+  static const int maxDiskCacheBytes = 160 * 1024 * 1024;
+
+  /// 磁盘图片缓存最大保留时间（14 天）
+  static const Duration maxDiskCacheAge = Duration(days: 14);
+
+  /// 磁盘缓存写入计数，每 25 次触发一次异步容量裁剪。
+  static int _writesSincePrune = 0;
+  static Future<void>? _pruneFuture;
+
   /// 下载信号量，限制同时在跑的连接数。
   static int _activeDownloads = 0;
   static final List<Completer<void>> _downloadQueue = <Completer<void>>[];
+
+  /// 已成功解码进入内存的图片 URL 集合（有界 LRU），用于在抽屉滑入时区分
+  /// “可立即直出的已缓存头像”与“需延后到动画结束后再发起异步拉取的新头像”。
+  static const int _kMaxTrackedMemoryUrls = 500;
+  static final LinkedHashSet<String> _decodedInMemory = LinkedHashSet<String>();
+
+  static bool isUrlWarmInMemory(String rawUrl) {
+    final normalized = normalizeNetImageUrl(rawUrl);
+    return normalized.isNotEmpty && _decodedInMemory.contains(normalized);
+  }
+
+  static void _markUrlWarmInMemory(String normalizedUrl) {
+    if (normalizedUrl.isEmpty) return;
+    _decodedInMemory.remove(normalizedUrl);
+    _decodedInMemory.add(normalizedUrl);
+    if (_decodedInMemory.length > _kMaxTrackedMemoryUrls) {
+      _decodedInMemory.remove(_decodedInMemory.first);
+    }
+  }
+
+  static void clearMemoryWarmTracking() {
+    _decodedInMemory.clear();
+  }
 
   static Future<Directory?> _resolveCacheDir() {
     return _cacheDirFuture ??= () async {
@@ -84,13 +118,115 @@ class AsyncCachedNetworkImageProvider
       if (!await dir.exists()) {
         await dir.create(recursive: true);
       }
-      unawaited(_pruneLegacyEntries(dir));
+      unawaited(_pruneLegacyEntries(dir).then((_) => pruneDiskCache(directory: dir)));
       return dir;
     }()
         .catchError((Object _) {
       _cacheDirFuture = null;
       throw StateError('Failed to resolve cache directory');
     });
+  }
+
+  /// 计算当前磁盘图片缓存总字节数。
+  static Future<int> computeDiskCacheSize({Directory? directory}) async {
+    try {
+      final dir = directory ?? await _resolveCacheDir();
+      if (dir == null || !await dir.exists()) return 0;
+      var total = 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        try {
+          total += await entity.length();
+        } catch (_) {}
+      }
+      return total;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 清空磁盘图片缓存，返回释放的字节数。
+  static Future<int> clearDiskCache({Directory? directory}) async {
+    try {
+      final dir = directory ?? await _resolveCacheDir();
+      if (dir == null || !await dir.exists()) return 0;
+      var freed = 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (name.contains('.part')) continue;
+        try {
+          freed += await entity.length();
+          await entity.delete();
+        } catch (_) {}
+      }
+      return freed;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// 按最近使用时间与总体积预算裁剪磁盘图片缓存。
+  static Future<void> pruneDiskCache({
+    Directory? directory,
+    int maxBytes = maxDiskCacheBytes,
+    Duration maxAge = maxDiskCacheAge,
+    DateTime Function()? now,
+  }) {
+    if (_pruneFuture != null && directory == null) {
+      return _pruneFuture!;
+    }
+    final task = _runPruneDiskCache(
+      directory: directory,
+      maxBytes: maxBytes,
+      maxAge: maxAge,
+      now: now ?? DateTime.now,
+    );
+    if (directory == null) {
+      _pruneFuture = task.whenComplete(() => _pruneFuture = null);
+      return _pruneFuture!;
+    }
+    return task;
+  }
+
+  static Future<void> _runPruneDiskCache({
+    Directory? directory,
+    required int maxBytes,
+    required Duration maxAge,
+    required DateTime Function() now,
+  }) async {
+    try {
+      final dir = directory ?? await _resolveCacheDir();
+      if (dir == null || !await dir.exists()) return;
+      final cutoff = now().subtract(maxAge);
+      final entries = <({File file, DateTime modified, int size})>[];
+      var totalBytes = 0;
+
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (name.contains('.part')) continue;
+        try {
+          final stat = await entity.stat();
+          if (stat.modified.isBefore(cutoff)) {
+            await entity.delete();
+            continue;
+          }
+          totalBytes += stat.size;
+          entries.add((file: entity, modified: stat.modified, size: stat.size));
+        } catch (_) {}
+      }
+
+      if (totalBytes <= maxBytes) return;
+      entries.sort((a, b) => a.modified.compareTo(b.modified));
+      for (final entry in entries) {
+        if (totalBytes <= maxBytes) break;
+        try {
+          await entry.file.delete();
+          totalBytes -= entry.size;
+        } catch (_) {}
+      }
+    } catch (_) {}
   }
 
   /// 清掉旧命名空间（裸 md5）的缓存条目。
@@ -311,7 +447,11 @@ class AsyncCachedNetworkImageProvider
         final cached = await _readCache(cacheFile);
         if (cached != null) {
           final codec = await _tryDecode(cached, decode);
-          if (codec != null) return codec;
+          if (codec != null) {
+            _touchCacheTimestamp(cacheFile);
+            _markUrlWarmInMemory(key.url);
+            return codec;
+          }
           // 能通过头部校验但解不出来（半截的渐进式 JPEG 就是这样）：
           // 删掉条目重新拉取，绝不把坏图返回给渲染层。
           try {
@@ -328,8 +468,17 @@ class AsyncCachedNetworkImageProvider
       if (codec == null) {
         throw StateError('Failed to decode image ${key.url}');
       }
+      _markUrlWarmInMemory(key.url);
       if (cacheFile != null) {
-        unawaited(writeImageCacheAtomically(cacheFile, bytes));
+        unawaited(
+          writeImageCacheAtomically(cacheFile, bytes).then((_) {
+            _writesSincePrune++;
+            if (_writesSincePrune >= 25) {
+              _writesSincePrune = 0;
+              return pruneDiskCache();
+            }
+          }),
+        );
       }
       return codec;
     } finally {
@@ -337,6 +486,20 @@ class AsyncCachedNetworkImageProvider
         unawaited(chunkEvents.close());
       }
     }
+  }
+
+  static void _touchCacheTimestamp(File file) {
+    unawaited(
+      file
+          .stat()
+          .then((stat) {
+            final now = DateTime.now();
+            if (now.difference(stat.modified) >= const Duration(hours: 24)) {
+              return file.setLastModified(now);
+            }
+          })
+          .catchError((Object _) => file),
+    );
   }
 
   Future<ui.Codec?> _tryDecode(

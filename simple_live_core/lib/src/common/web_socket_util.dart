@@ -48,9 +48,17 @@ class WebScoketUtils {
     this.headers,
     this.backupUrl,
     IOWebSocketChannel Function(String, Map<String, dynamic>?)? connectChannel,
-  }) : _connectChannel = connectChannel ?? _defaultConnect;
+    Duration Function(int attempt)? reconnectDelayBuilder,
+  })  : _connectChannel = connectChannel ?? _defaultConnect,
+        _reconnectDelayBuilder = reconnectDelayBuilder ?? _defaultReconnectDelay;
 
   final IOWebSocketChannel Function(String, Map<String, dynamic>?) _connectChannel;
+  final Duration Function(int attempt) _reconnectDelayBuilder;
+
+  static Duration _defaultReconnectDelay(int attempt) {
+    const delays = [2, 4, 8, 16, 16];
+    return Duration(seconds: delays[(attempt - 1).clamp(0, delays.length - 1)]);
+  }
 
   static IOWebSocketChannel _defaultConnect(
     String url,
@@ -66,6 +74,7 @@ class WebScoketUtils {
 
   // Every close or replacement invalidates pending handshakes and callbacks.
   int _generation = 0;
+  bool _closedByCaller = false;
 
   /// 重连次数
   int reconnectTime = 0;
@@ -76,8 +85,12 @@ class WebScoketUtils {
 
   StreamSubscription<dynamic>? streamSubscription;
 
-  void connect({bool retry = false}) async {
-    close();
+  void connect({bool retry = false, bool fromReconnect = false}) async {
+    if (!fromReconnect && !retry) {
+      reconnectTime = 0;
+    }
+    _closedByCaller = false;
+    _resetConnection(byCaller: false);
     final generation = _generation;
     try {
       var wsurl = url;
@@ -92,7 +105,7 @@ class WebScoketUtils {
     } catch (e) {
       if (generation != _generation) return;
       if (!retry) {
-        connect(retry: true);
+        connect(retry: true, fromReconnect: fromReconnect);
         return;
       }
       onError(e, e);
@@ -139,17 +152,24 @@ class WebScoketUtils {
   }
 
   void onError(e, s) {
+    if (_closedByCaller) {
+      return;
+    }
     status = SocketStatus.failed;
-    onClose?.call(e.toString());
+    final generation = _generation;
+    onReconnect?.call();
+    if (!_closedByCaller && generation == _generation) {
+      reconnect();
+    }
   }
 
   void onDone() {
-    if (status == SocketStatus.closed) {
+    if (_closedByCaller || status == SocketStatus.closed) {
       return;
     }
     final generation = _generation;
     onReconnect?.call();
-    if (generation == _generation) reconnect();
+    if (!_closedByCaller && generation == _generation) reconnect();
   }
 
   void sendMessage(dynamic message) {
@@ -158,34 +178,46 @@ class WebScoketUtils {
     }
   }
 
-  void close() {
+  void _resetConnection({required bool byCaller}) {
+    if (byCaller) {
+      _closedByCaller = true;
+    }
     _generation++;
     status = SocketStatus.closed;
 
     streamSubscription?.cancel();
+    streamSubscription = null;
 
     reconnectTimer?.cancel();
     reconnectTimer = null;
 
     webSocket?.sink.close();
+    webSocket = null;
 
     heartBeatTimer?.cancel();
     heartBeatTimer = null;
   }
 
+  void close() {
+    _resetConnection(byCaller: true);
+  }
+
   void reconnect() {
+    if (_closedByCaller) return;
     status = SocketStatus.closed;
     if (reconnectTime < maxReconnectTime) {
       reconnectTime++;
-      reconnectTimer ??= Timer.periodic(Duration(seconds: 5), (timer) {
-        connect();
+      final delay = _reconnectDelayBuilder(reconnectTime);
+      reconnectTimer?.cancel();
+      final generation = _generation;
+      reconnectTimer = Timer(delay, () {
+        reconnectTimer = null;
+        if (_closedByCaller || generation != _generation) return;
+        connect(fromReconnect: true);
       });
     } else {
       onClose?.call("重连超过最大次数，与服务器断开连接");
-      reconnectTimer?.cancel();
-      reconnectTimer = null;
-      close();
-      return;
+      _resetConnection(byCaller: true);
     }
   }
 }

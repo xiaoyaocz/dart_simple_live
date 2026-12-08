@@ -105,6 +105,46 @@ void main() {
     await source.dispose();
     await expectLater(source.read(uri), throwsStateError);
   });
+  test('Android Bilibili uses the complete account cookie as a fallback',
+      () async {
+    var webCookies = {'visitor': 'web'};
+    final origin = Uri.https('api.live.bilibili.com', '/');
+    final source = SearchDanmakuCredentials(
+      siteId: 'bilibili',
+      isAndroid: true,
+      androidCookieReader: (uri) async {
+        expect(uri, origin);
+        return webCookies;
+      },
+      bilibiliAccountCookie: () => 'SESSDATA=account==; bili_jct=csrf',
+      resolveView: () => throw StateError('Do not use Windows WebView'),
+    );
+    expect(await source.read(origin),
+        {'SESSDATA': 'account==', 'bili_jct': 'csrf'});
+    webCookies = {'SESSDATA': 'web', 'bili_jct': 'web-csrf'};
+    expect(await source.read(origin), webCookies);
+    expect(profiles, isEmpty);
+    await source.dispose();
+  });
+
+  test('Android Douyu reads only its HTTPS cookie origin', () async {
+    final origin = Uri.https('www.douyu.com', '/');
+    const cookies = {'acf_username': 'account', 'acf_dmjwt_token': 'session'};
+    final source = SearchDanmakuCredentials(
+      siteId: 'douyu',
+      isAndroid: true,
+      androidCookieReader: (uri) async {
+        expect(uri, origin);
+        return cookies;
+      },
+      resolveView: () => throw StateError('Do not use Windows WebView'),
+    );
+    expect(await source.read(origin), cookies);
+    await expectLater(
+        source.read(Uri.http('www.douyu.com', '/')), throwsStateError);
+    expect(profiles, isEmpty);
+    await source.dispose();
+  });
   test(
       'an active search account is authoritative; do not replace its logout with another profile',
       () async {

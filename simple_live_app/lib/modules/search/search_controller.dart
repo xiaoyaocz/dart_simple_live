@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:get/get.dart';
+import 'package:simple_live_app/services/direct_network.dart';
 import 'package:simple_live_app/services/search_web_session.dart';
 import 'package:simple_live_app/services/search_web_media.dart';
 import 'package:simple_live_app/app/log.dart';
@@ -137,6 +138,19 @@ class AppSearchController extends GetxController {
       _webViewEnvironment ??= _createWebViewEnvironment();
 
   Future<WebViewEnvironment?> _createWebViewEnvironment() async {
+    if (Platform.isAndroid) {
+      final revision = webViewRevision.value;
+      try {
+        await DirectNetwork.ensureWebViewDirect();
+      } catch (error, stackTrace) {
+        Log.e('Android 网页直连初始化失败：$error', stackTrace);
+        if (!isClosed && webViewRevision.value == revision) {
+          failLoading('网页直连不可用，请更新 Android System WebView 后重试');
+        }
+        rethrow;
+      }
+      return null;
+    }
     if (!Platform.isWindows) return null;
     final revision = webViewRevision.value;
     final directConnection = _directConnection;
@@ -250,8 +264,9 @@ class AppSearchController extends GetxController {
 
   Future<void> reloadWebView() async {
     if (_closing || isClosed) return;
-    final recreate = Platform.isWindows &&
-        (webViewController == null || webViewError.value != null);
+    final recreate = Platform.isWindows
+        ? webViewController == null || webViewError.value != null
+        : Platform.isAndroid && webViewController == null;
     if (recreate) {
       webViewController = null;
       _disposeWebViewEnvironment();
@@ -481,7 +496,7 @@ class AppSearchController extends GetxController {
         if (Platform.isWindows) {
           await webView?.evaluateJavascript(source: SearchWebMedia.holdMedia);
         } else {
-          await webView?.pauseTimers();
+          await webView?.evaluateJavascript(source: SearchWebMedia.holdMedia);
           await webView?.pause();
         }
         if (!_isCurrent(webView, revision)) return;
@@ -499,7 +514,8 @@ class AppSearchController extends GetxController {
                   source: SearchWebMedia.restoreMedia);
             } else {
               await webView?.resume();
-              await webView?.resumeTimers();
+              await webView?.evaluateJavascript(
+                  source: SearchWebMedia.restoreMedia);
             }
           }
         }

@@ -10649,23 +10649,89 @@ function getMSSDKSignature(msStub, userAgent) {
 ''';
 
   static const String defaultUserAgent = DouyinSite.kDefaultUserAgent;
-  static String getAbogusUrl(String url, String userAgent) {
-    JsRuntime flutterJs = JsRuntime(
-      memoryLimit: 4 * 1024 * 1024,
-      maxStackSize: 64 * 1024,
-    );
+
+  static ({Uri unsigned, Map<String, String> parameters})
+      _prepareAbogusUnsignedUri(String url) {
     final uri = Uri.parse(url);
     final parameters = Map<String, String>.from(uri.queryParameters)
       ..remove('a_bogus');
     parameters.putIfAbsent('msToken', () => generateMsToken(107));
     final unsigned = uri.replace(queryParameters: parameters);
+    return (unsigned: unsigned, parameters: parameters);
+  }
+
+  /// Pre-warms the persistent Douyin QuickJS isolate off the UI thread.
+  static Future<void> warmUp({DouyinSignWorker? worker}) {
+    return (worker ?? DouyinSignWorker.instance).warmUp();
+  }
+
+  /// Signs [url] with `a_bogus` inside the persistent background isolate,
+  /// transparently falling back to synchronous execution if the worker fails
+  /// or exceeds its timeout budget.
+  static Future<String> getAbogusUrlAsync(
+    String url,
+    String userAgent, {
+    DouyinSignWorker? worker,
+  }) async {
+    final prepared = _prepareAbogusUnsignedUri(url);
+    try {
+      final aBogus = await (worker ?? DouyinSignWorker.instance)
+          .abogusAsync(prepared.unsigned.query, userAgent);
+      if (aBogus.isNotEmpty) {
+        return prepared.unsigned.replace(queryParameters: {
+          ...prepared.parameters,
+          'a_bogus': aBogus,
+        }).toString();
+      }
+    } catch (error) {
+      if (isNativeAssetLoadError(error)) {
+        CoreLog.error(error);
+        rethrow;
+      }
+      CoreLog.w('抖音 a_bogus 后台签名回退同步执行：${error.runtimeType}');
+    }
+    return getAbogusUrl(prepared.unsigned.toString(), userAgent);
+  }
+
+  /// Generates Douyin Danmaku WebSocket `signature` in the persistent isolate,
+  /// transparently falling back to synchronous execution on error or timeout.
+  static Future<String> getSignatureAsync(
+    String roomId,
+    String uniqueId, {
+    DouyinSignWorker? worker,
+  }) async {
+    final msStub = getMsStub(roomId, uniqueId);
+    try {
+      final signature = await (worker ?? DouyinSignWorker.instance)
+          .signatureAsync(msStub, defaultUserAgent);
+      if (signature.isNotEmpty &&
+          !signature.contains('-') &&
+          !signature.contains('=')) {
+        return signature;
+      }
+    } catch (error) {
+      if (isNativeAssetLoadError(error)) {
+        CoreLog.error(error);
+        rethrow;
+      }
+      CoreLog.w('抖音弹幕后台签名回退同步执行：${error.runtimeType}');
+    }
+    return getSignature(roomId, uniqueId);
+  }
+
+  static String getAbogusUrl(String url, String userAgent) {
+    JsRuntime flutterJs = JsRuntime(
+      memoryLimit: 8 * 1024 * 1024,
+      maxStackSize: 128 * 1024,
+    );
+    final prepared = _prepareAbogusUnsignedUri(url);
     try {
       flutterJs.eval(kABogus);
       // JSON quoting also handles text/UA containing quotes without JS injection.
       final aBogus = flutterJs.eval(
-          "getABogus(${jsonEncode(unsigned.query)}, ${jsonEncode(userAgent)})");
-      return unsigned.replace(queryParameters: {
-        ...parameters, 'a_bogus': '$aBogus',
+          "getABogus(${jsonEncode(prepared.unsigned.query)}, ${jsonEncode(userAgent)})");
+      return prepared.unsigned.replace(queryParameters: {
+        ...prepared.parameters, 'a_bogus': '$aBogus',
       }).toString();
     } finally {
       flutterJs.dispose();
@@ -10674,23 +10740,27 @@ function getMSSDKSignature(msStub, userAgent) {
 
   static String getSignature(String roomId, String uniqueId) {
     JsRuntime flutterJs = JsRuntime(
-      memoryLimit: 4 * 1024 * 1024,
-      maxStackSize: 128 * 1024,
+      memoryLimit: 12 * 1024 * 1024,
+      maxStackSize: 256 * 1024,
     );
-
-    flutterJs.eval(kWebMsSDK);
-    var msStub = getMsStub(roomId, uniqueId);
-    var signature = flutterJs.eval(
-      "getMSSDKSignature('$msStub','$defaultUserAgent')",
-    );
-    // 如果signature中包含-或=，重新生成
-    while (signature.contains('-') || signature.contains('=')) {
-      signature = flutterJs.eval(
-        "getMSSDKSignature('$msStub','$defaultUserAgent')",
-      );
+    try {
+      flutterJs.eval(kWebMsSDK);
+      var msStub = getMsStub(roomId, uniqueId);
+      var signature = flutterJs
+          .eval("getMSSDKSignature('$msStub','$defaultUserAgent')")
+          .toString();
+      // 如果signature中包含-或=，重新生成（最多尝试 24 次避免死循环）
+      var attempts = 0;
+      while ((signature.contains('-') || signature.contains('=')) &&
+          attempts++ < 24) {
+        signature = flutterJs
+            .eval("getMSSDKSignature('$msStub','$defaultUserAgent')")
+            .toString();
+      }
+      return signature;
+    } finally {
+      flutterJs.dispose();
     }
-    flutterJs.dispose();
-    return signature;
   }
 
   static String getMsStub(String roomId, String uniqueId) {

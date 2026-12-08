@@ -27,7 +27,11 @@ class CategoryController extends GetxController
       },
     );
     for (var site in Sites.supportSites) {
-      Get.put(CategoryListController(site), tag: site.id);
+      Get.lazyPut(
+        () => CategoryListController(site),
+        tag: site.id,
+        fenix: true,
+      );
     }
 
     super.onInit();

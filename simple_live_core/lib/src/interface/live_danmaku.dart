@@ -4,6 +4,7 @@ import 'package:simple_live_core/src/model/live_message.dart';
 
 class LiveDanmaku {
   Function(LiveMessage msg)? onMessage;
+  Function(List<LiveMessage> msgs)? onMessageBatch;
   Function(String msg)? onClose;
   Function()? onReady;
 

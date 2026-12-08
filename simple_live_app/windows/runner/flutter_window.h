@@ -36,6 +36,25 @@ class FlutterWindow : public Win32Window {
                             const std::string& site_id,
                             const std::string& room_id);
   void InvalidateAppearance();
+  LRESULT CaptionHitTest(HWND window, LPARAM position) const;
+  flutter::EncodableMap ChromeState();
+  void PublishChromeState();
+  void SetMaximizeFeedback(bool hovered, bool pressed);
+  bool SetFullscreen(bool enabled);
+  static LRESULT CALLBACK FlutterViewSubclass(HWND view, UINT message,
+      WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR owner);
+  HWND flutter_view_ = nullptr;
+  LONG caption_height_ = 0;
+  LONG caption_button_width_ = 0;
+  LONG caption_drag_width_ = 0;
+  bool fullscreen_ = false;
+  bool compact_window_ = false;
+  bool maximize_hovered_ = false;
+  bool maximize_pressed_ = false;
+  LONG_PTR windowed_style_ = 0;
+  RECT windowed_bounds_{};
+  WINDOWPLACEMENT windowed_placement_{};
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> chrome_channel_;
   flutter::EncodableMap DisplayCapabilities();
   std::wstring refresh_device_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> refresh_channel_;

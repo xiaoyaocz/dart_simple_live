@@ -1,6 +1,8 @@
+import 'common/core_error.dart';
 import 'common/core_log.dart';
 import 'common/native_quality.dart';
 import 'common/request_pool.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'model/live_follow_status.dart';
 import 'model/room_category_name.dart';
@@ -42,11 +44,21 @@ class BiliBiliSite implements LiveSite {
   String buvid3 = "";
   String buvid4 = "";
   String accessId = "";
+  Future<Map>? _buvidInFlight;
   Future<Map<String, String>> getHeader() async {
     if (buvid3.isEmpty) {
-      var buvidInfo = await getBuvid();
-      buvid3 = buvidInfo["b_3"] ?? "";
-      buvid4 = buvidInfo["b_4"] ?? "";
+      final pending = _buvidInFlight ??= getBuvid();
+      try {
+        var buvidInfo = await pending;
+        if (buvid3.isEmpty) {
+          buvid3 = buvidInfo["b_3"]?.toString() ?? "";
+          buvid4 = buvidInfo["b_4"]?.toString() ?? "";
+        }
+      } finally {
+        if (identical(_buvidInFlight, pending)) {
+          _buvidInFlight = null;
+        }
+      }
     }
     return cookie.isEmpty
         ? {
@@ -368,6 +380,67 @@ class BiliBiliSite implements LiveSite {
     return getRoomDetail(roomId: roomId);
   }
 
+  @override
+  Future<dynamic> resolveDanmakuData(LiveRoomDetail detail) async {
+    if (!detail.status || detail.roomId.isEmpty) {
+      return null;
+    }
+    if (detail.danmakuData != null) {
+      return detail.danmakuData;
+    }
+    return fetchDanmakuArgs(detail.roomId);
+  }
+
+  /// Fetches WBI-signed danmaku server hosts and auth token for an active room.
+  Future<BiliBiliDanmakuArgs> fetchDanmakuArgs(String roomId) async {
+    const danmuInfoBaseUrl =
+        "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo";
+    final roomDanmakuResult = await _getJsonWithWbiRetry(
+      danmuInfoBaseUrl,
+      "$danmuInfoBaseUrl?id=$roomId",
+    );
+    final serverHosts = (roomDanmakuResult["data"]["host_list"] as List)
+        .map<String>((e) => e["host"].toString())
+        .toList();
+    return BiliBiliDanmakuArgs(
+      roomId: int.tryParse(roomId) ?? 0,
+      uid: userId,
+      token: roomDanmakuResult["data"]["token"].toString(),
+      serverHost: serverHosts.isNotEmpty
+          ? serverHosts.first
+          : "broadcastlv.chat.bilibili.com",
+      buvid: buvid3,
+      cookie: cookie,
+    );
+  }
+
+  Future<dynamic> _getJsonWithWbiRetry(String baseUrl, String targetUrl) async {
+    Future<dynamic> sendSigned() async {
+      final queryParams = await getWbiSign(targetUrl);
+      return HttpClient.instance.getJson(
+        baseUrl,
+        queryParameters: queryParams,
+        header: await getHeader(),
+      );
+    }
+
+    try {
+      final result = await sendSigned();
+      final code = result is Map ? int.tryParse('${result['code']}') : null;
+      if (code == -352 || code == -403) {
+        invalidateWbiKeys();
+        return await sendSigned();
+      }
+      return result;
+    } on CoreError catch (error) {
+      if (error.statusCode == 403) {
+        invalidateWbiKeys();
+        return await sendSigned();
+      }
+      rethrow;
+    }
+  }
+
   Future<LiveRoomDetail> _loadRoomDetail(String roomId) async {
     var roomInfo = await getRoomInfo(roomId: roomId);
     var realRoomId = roomInfo["room_info"]["room_id"].toString();
@@ -396,29 +469,13 @@ class BiliBiliSite implements LiveSite {
       );
     }
 
-    const danmuInfoBaseUrl =
-        "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo";
-    var danmuInfoUrl = "$danmuInfoBaseUrl?id=$realRoomId";
-    var queryParams = await getWbiSign(danmuInfoUrl);
-    var roomDanmakuResult = await HttpClient.instance.getJson(
-      danmuInfoBaseUrl,
-      queryParameters: queryParams,
-      header: await getHeader(),
-    );
-    List<String> serverHosts = (roomDanmakuResult["data"]["host_list"] as List)
-        .map<String>((e) => e["host"].toString())
-        .toList();
-
-    //var buvid = await getBuvid();
     // 从 roomInfo 中提取 live_start_time
     String? liveStartTime =
         roomInfo["room_info"]?["live_start_time"]?.toString();
 
-    // 计算开播时长并打印到控制台 (参考斗鱼的实现)
     if (liveStartTime != null &&
         liveStartTime.isNotEmpty &&
         liveStartTime != "0") {
-      // 检查是否为0，0可能表示未开播或无此信息
       try {
         int startTimeStamp = int.parse(liveStartTime);
         int currentTimeStamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -430,12 +487,13 @@ class BiliBiliSite implements LiveSite {
 
         String formattedDuration =
             '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
-        print('Bilibili直播间 $roomId 开播时长: $formattedDuration');
+        CoreLog.d('Bilibili直播间 $roomId 开播时长: $formattedDuration');
       } catch (e) {
-        print('计算 Bilibili 开播时长出错: $e');
+        CoreLog.d('计算 Bilibili 开播时长出错: $e');
       }
     }
 
+    // 视频开流不依赖弹幕令牌，danmakuData 由 resolveDanmakuData 异步获取。
     return LiveRoomDetail(
       roomId: realRoomId,
       title: roomInfo["room_info"]["title"].toString(),
@@ -447,16 +505,7 @@ class BiliBiliSite implements LiveSite {
       url: "https://live.bilibili.com/$roomId",
       introduction: roomInfo["room_info"]["description"].toString(),
       notice: "",
-      danmakuData: BiliBiliDanmakuArgs(
-        roomId: int.tryParse(realRoomId) ?? 0,
-        uid: userId,
-        token: roomDanmakuResult["data"]["token"].toString(),
-        serverHost: serverHosts.isNotEmpty
-            ? serverHosts.first
-            : "broadcastlv.chat.bilibili.com",
-        buvid: buvid3,
-        cookie: cookie,
-      ),
+      danmakuData: null,
       showTime: liveStartTime, // 将 liveStartTime 赋值给 showTime 字段
       categoryId: roomInfo["room_info"]["area_id"]?.toString(),
       categoryName: firstCategoryName([
@@ -468,15 +517,12 @@ class BiliBiliSite implements LiveSite {
   }
 
   Future<Map<String, dynamic>> getRoomInfo({required String roomId}) async {
-    var url =
-        "https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom?room_id=$roomId";
-    var queryParams = await getWbiSign(url);
-    var result = await HttpClient.instance.getJson(
-      "https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom",
-      queryParameters: queryParams,
-      header: await getHeader(),
+    const baseUrl =
+        "https://api.live.bilibili.com/xlive/web-room/v1/index/getInfoByRoom";
+    final result = await _getJsonWithWbiRetry(
+      baseUrl,
+      "$baseUrl?room_id=$roomId",
     );
-    print("【B站接口返回】roomId=$roomId, result=$result");
     return result["data"];
   }
 
@@ -602,6 +648,8 @@ class BiliBiliSite implements LiveSite {
     }
     final results = <String, LiveFollowStatus>{};
     final header = await getHeader();
+    Object? lastError;
+    StackTrace? lastStackTrace;
     for (var offset = 0; offset < ids.length; offset += kFollowBatchSize) {
       final end = (offset + kFollowBatchSize) > ids.length
           ? ids.length
@@ -615,10 +663,48 @@ class BiliBiliSite implements LiveSite {
         final url =
             'https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo?$query';
         final result = await HttpClient.instance.getJson(url, header: header);
-        if (result is! Map || result['code'] != 0) continue;
+        if (result is! Map) {
+          lastError = CoreError('B站批量接口返回格式异常', kind: CoreErrorKind.parse);
+          lastStackTrace = StackTrace.current;
+          continue;
+        }
+        final code = result['code'];
+        if (code != 0) {
+          final numericCode = int.tryParse('$code');
+          if (numericCode == -412 ||
+              numericCode == -352 ||
+              numericCode == -509) {
+            lastError = CoreError(
+              'B站接口触发限流($numericCode)',
+              statusCode: 412,
+              kind: CoreErrorKind.rateLimit,
+            );
+            lastStackTrace = StackTrace.current;
+            break;
+          }
+          if (numericCode == -101) {
+            lastError = CoreError(
+              'B站登录状态失效(-101)',
+              statusCode: 401,
+              kind: CoreErrorKind.auth,
+            );
+            lastStackTrace = StackTrace.current;
+            break;
+          }
+          lastError = CoreError(
+            'B站批量接口返回异常(${code ?? 'unknown'})',
+            kind: CoreErrorKind.serverError,
+          );
+          lastStackTrace = StackTrace.current;
+          continue;
+        }
         final data = result['data'];
         final byRoomIds = data is Map ? data['by_room_ids'] : null;
-        if (byRoomIds is! Map) continue;
+        if (byRoomIds is! Map) {
+          lastError = CoreError('B站批量接口缺少房间映射数据', kind: CoreErrorKind.parse);
+          lastStackTrace = StackTrace.current;
+          continue;
+        }
 
         final index = <String, Map>{};
         for (final mapEntry in byRoomIds.entries) {
@@ -661,9 +747,19 @@ class BiliBiliSite implements LiveSite {
             needsDetailFallback: false,
           );
         }
-      } catch (error) {
+      } catch (error, stackTrace) {
         CoreLog.error(error);
+        lastError = error;
+        lastStackTrace = stackTrace;
+        if (error is CoreError &&
+            (error.kind == CoreErrorKind.rateLimit ||
+                error.kind == CoreErrorKind.auth)) {
+          break;
+        }
       }
+    }
+    if (results.isEmpty && lastError != null) {
+      Error.throwWithStackTrace(lastError, lastStackTrace ?? StackTrace.current);
     }
     return results;
   }
@@ -679,9 +775,20 @@ class BiliBiliSite implements LiveSite {
       queryParameters: {"room_id": roomId},
       header: await getHeader(),
     );
+    final code = result is Map ? int.tryParse('${result['code']}') : null;
+    if (code == -412 || code == -352 || code == -509) {
+      throw CoreError('B站接口触发限流($code)',
+          statusCode: 412, kind: CoreErrorKind.rateLimit);
+    }
+    if (code == -101) {
+      throw CoreError('B站登录状态失效(-101)',
+          statusCode: 401, kind: CoreErrorKind.auth);
+    }
     final data = result["data"];
     final status = int.tryParse('${data?["live_status"]}');
-    if (status == null) throw StateError('B站房间未返回直播状态');
+    if (status == null) {
+      throw CoreError('B站房间未返回直播状态', kind: CoreErrorKind.parse);
+    }
     final isLive = status == 1;
     final onlineVal = int.tryParse('${data?["online"] ?? ''}') ?? 0;
     final resolved = data?["room_id"]?.toString().trim();
@@ -779,8 +886,18 @@ class BiliBiliSite implements LiveSite {
     }
   }
 
+  static const Duration wbiKeyTtl = Duration(hours: 6);
+  static DateTime Function() clock = DateTime.now;
   static String kImgKey = '';
   static String kSubKey = '';
+  static DateTime? _wbiKeysFetchedAt;
+  static Future<(String, String)>? _wbiKeysInFlight;
+
+  static void invalidateWbiKeys() {
+    kImgKey = '';
+    kSubKey = '';
+    _wbiKeysFetchedAt = null;
+  }
   static const List<int> mixinKeyEncTab = [
     46,
     47,
@@ -848,24 +965,42 @@ class BiliBiliSite implements LiveSite {
     52,
   ];
   Future<(String, String)> getWbiKeys() async {
-    if (kImgKey.isNotEmpty && kSubKey.isNotEmpty) {
+    final fetchedAt = _wbiKeysFetchedAt;
+    final expired =
+        fetchedAt != null && clock().difference(fetchedAt) >= wbiKeyTtl;
+    if (kImgKey.isNotEmpty && kSubKey.isNotEmpty && !expired) {
       return (kImgKey, kSubKey);
     }
-    // 获取最新的 img_key 和 sub_key
-    var resp = await HttpClient.instance.getJson(
-      'https://api.bilibili.com/x/web-interface/nav',
-      header: await getHeader(),
-    );
+    final existing = _wbiKeysInFlight;
+    if (existing != null) {
+      return existing;
+    }
+    final request = () async {
+      // 获取最新的 img_key 和 sub_key
+      var resp = await HttpClient.instance.getJson(
+        'https://api.bilibili.com/x/web-interface/nav',
+        header: await getHeader(),
+      );
 
-    var imgUrl = resp["data"]["wbi_img"]["img_url"].toString();
-    var subUrl = resp["data"]["wbi_img"]["sub_url"].toString();
-    var imgKey = imgUrl.substring(imgUrl.lastIndexOf('/') + 1).split('.').first;
-    var subKey = subUrl.substring(subUrl.lastIndexOf('/') + 1).split('.').first;
+      var imgUrl = resp["data"]["wbi_img"]["img_url"].toString();
+      var subUrl = resp["data"]["wbi_img"]["sub_url"].toString();
+      var imgKey = imgUrl.substring(imgUrl.lastIndexOf('/') + 1).split('.').first;
+      var subKey = subUrl.substring(subUrl.lastIndexOf('/') + 1).split('.').first;
 
-    kImgKey = imgKey;
-    kSubKey = subKey;
+      kImgKey = imgKey;
+      kSubKey = subKey;
+      _wbiKeysFetchedAt = clock();
 
-    return (imgKey, subKey);
+      return (imgKey, subKey);
+    }();
+    _wbiKeysInFlight = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(_wbiKeysInFlight, request)) {
+        _wbiKeysInFlight = null;
+      }
+    }
   }
 
   String getMixinKey(String origin) {

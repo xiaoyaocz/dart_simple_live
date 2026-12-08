@@ -1,5 +1,6 @@
-import 'dart:math';
 import 'dart:async';
+import 'dart:collection';
+import 'dart:math';
 
 import 'package:simple_live_app/widgets/danmaku/danmaku_controller.dart';
 import 'package:simple_live_app/widgets/danmaku/models/danmaku_content_item.dart';
@@ -79,12 +80,216 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
 
   late final Ticker _ticker;
   late final ValueNotifier<int> _tickNotifier;
+  late final ValueNotifier<int> _specialTickNotifier;
   late final ValueNotifier<double> _opacityNotifier;
   late int _lastTick = 0;
 
   /// 运行状态
   bool _running = true;
   bool _tickerModeEnabled = true;
+  static const int maxInFlightRasters = 4;
+  static const int frameLayoutBudgetUs = 2000;
+  static const int maxPendingQueueSize = 256;
+  static const int minTickIntervalUs = 15000;
+
+  int _frameLayoutElapsedUs = 0;
+  int _frameNewItems = 0;
+  bool _frameBudgetResetScheduled = false;
+  bool _overBudgetCountedThisFrame = false;
+  int _overBudgetFrameCount = 0;
+  int _inFlightRasters = 0;
+  int _rasterEpoch = 0;
+  int _lastPublishedTickUs = -minTickIntervalUs;
+  final Queue<DanmakuContentItem<T>> _pendingIdleQueue =
+      Queue<DanmakuContentItem<T>>();
+  final Queue<({DanmakuPictureRecord record, DanmakuItem<T> item, int epoch})>
+      _pendingPictureJobs =
+      Queue<({DanmakuPictureRecord record, DanmakuItem<T> item, int epoch})>();
+  Timer? _idleDrainTimer;
+
+  int get _activeItemCount =>
+      _scrollDanmakuItems.length +
+      _staticDanmakuItems.value.length +
+      _specialDanmakuItems.length;
+
+  void _startTicker() {
+    if (!_ticker.isActive) {
+      _lastPublishedTickUs = -minTickIntervalUs;
+      _ticker.start();
+    }
+  }
+
+  void _stopTicker() {
+    if (_ticker.isActive) {
+      _ticker.stop();
+    }
+    _lastPublishedTickUs = -minTickIntervalUs;
+  }
+
+  void _scheduleFrameBudgetReset() {
+    if (_frameBudgetResetScheduled) return;
+    _frameBudgetResetScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _frameBudgetResetScheduled = false;
+      _frameLayoutElapsedUs = 0;
+      _frameNewItems = 0;
+      _overBudgetCountedThisFrame = false;
+      if (mounted &&
+          _pendingIdleQueue.isNotEmpty &&
+          _inFlightRasters < maxInFlightRasters) {
+        _scheduleIdleDrain();
+      }
+    });
+  }
+
+  void _scheduleIdleDrain() {
+    if (!mounted || _pendingIdleQueue.isEmpty || _idleDrainTimer != null) return;
+    _idleDrainTimer = Timer(Duration.zero, () {
+      _idleDrainTimer = null;
+      if (!mounted || _pendingIdleQueue.isEmpty) return;
+      // Use Priority.animation while ticker runs so defaultSchedulingStrategy
+      // does not starve deferred bullets behind active animation callbacks.
+      SchedulerBinding.instance.scheduleTask<void>(
+        _drainPendingQueue,
+        _running ? Priority.animation : Priority.idle,
+      );
+    });
+  }
+
+  void _drainPendingQueue() {
+    if (!mounted) return;
+    while (_pendingIdleQueue.isNotEmpty &&
+        _inFlightRasters < maxInFlightRasters &&
+        _frameLayoutElapsedUs < frameLayoutBudgetUs) {
+      if (_activeItemCount >= 1000) {
+        _pendingIdleQueue.clear();
+        break;
+      }
+      final next = _pendingIdleQueue.removeFirst();
+      _addDanmaku(next);
+    }
+  }
+
+  void _discardPendingRasterWork() {
+    _rasterEpoch++;
+    _idleDrainTimer?.cancel();
+    _idleDrainTimer = null;
+    _pendingIdleQueue.clear();
+    while (_pendingPictureJobs.isNotEmpty) {
+      final job = _pendingPictureJobs.removeFirst();
+      job.record.picture.dispose();
+    }
+  }
+
+  void _enqueuePictureJob(
+    DanmakuPictureRecord record,
+    DanmakuItem<T> item,
+  ) {
+    final epoch = _rasterEpoch;
+    if (_inFlightRasters < maxInFlightRasters) {
+      _startPictureJob(record, item, epoch);
+    } else {
+      _pendingPictureJobs.add((record: record, item: item, epoch: epoch));
+    }
+  }
+
+  void _startPictureJob(
+    DanmakuPictureRecord record,
+    DanmakuItem<T> item,
+    int epoch,
+  ) {
+    _inFlightRasters++;
+    DmUtils.rasterizePictureAsync(record).then((img) {
+      if (!mounted || epoch != _rasterEpoch || item.isDisposed) {
+        img.dispose();
+        return;
+      }
+      item.attachImage(img);
+    }).catchError((Object _) {
+      // Keep placeholder skipped cleanly without failing paint.
+    }).whenComplete(() {
+      if (_inFlightRasters > 0) _inFlightRasters--;
+      if (!mounted) return;
+      while (_inFlightRasters < maxInFlightRasters &&
+          _pendingPictureJobs.isNotEmpty) {
+        final nextJob = _pendingPictureJobs.removeFirst();
+        if (nextJob.epoch != _rasterEpoch || nextJob.item.isDisposed) {
+          nextJob.record.picture.dispose();
+          continue;
+        }
+        _startPictureJob(nextJob.record, nextJob.item, nextJob.epoch);
+      }
+      if (_pendingIdleQueue.isNotEmpty &&
+          _inFlightRasters < maxInFlightRasters &&
+          _frameLayoutElapsedUs < frameLayoutBudgetUs) {
+        _scheduleIdleDrain();
+      }
+    });
+  }
+
+  void _rebuildItemRaster(DanmakuItem<T> item, {bool forceSync = false}) {
+    final content = item.content;
+    if (!forceSync && !content.selfSend) {
+      final cached = DmUtils.takeCachedDanmakuImage(
+        content: content,
+        fontSize: _option.fontSize,
+        fontWeight: _option.fontWeight,
+        strokeWidth: _option.strokeWidth,
+        devicePixelRatio: devicePixelRatio,
+        fontFamily: _option.fontFamily,
+      );
+      if (cached != null) {
+        item.width = cached.width;
+        item.height = cached.height;
+        item.attachImage(cached.image);
+        return;
+      }
+    }
+
+    final paragraph = DmUtils.generateParagraph(
+      content: content,
+      fontSize: _option.fontSize,
+      fontWeight: _option.fontWeight,
+      fontFamily: _option.fontFamily,
+    );
+    try {
+      item.width = (content.selfSend
+              ? paragraph.maxIntrinsicWidth + 4
+              : paragraph.maxIntrinsicWidth) +
+          _option.strokeWidth;
+      item.height = paragraph.height + _option.strokeWidth;
+      item.initializeInlineImages(
+        paragraph,
+        _option.fontSize,
+        _option.strokeWidth,
+      );
+      if (forceSync || content.selfSend) {
+        final raster = DmUtils.acquireDanmakuImage(
+          contentParagraph: paragraph,
+          content: content,
+          fontSize: _option.fontSize,
+          fontWeight: _option.fontWeight,
+          strokeWidth: _option.strokeWidth,
+          devicePixelRatio: devicePixelRatio,
+          fontFamily: _option.fontFamily,
+        );
+        item.attachImage(raster.image);
+      } else {
+        final record = DmUtils.recordDanmakuPicture(
+          contentParagraph: paragraph,
+          content: content,
+          fontSize: _option.fontSize,
+          fontWeight: _option.fontWeight,
+          strokeWidth: _option.strokeWidth,
+          devicePixelRatio: devicePixelRatio,
+          fontFamily: _option.fontFamily,
+        );
+        _enqueuePictureJob(record, item);
+      }
+    } finally {
+      paragraph.dispose();
+    }
+  }
 
   @override
   void initState() {
@@ -96,6 +301,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
 
     _ticker = createTicker(_tick);
     _tickNotifier = ValueNotifier(0);
+    _specialTickNotifier = ValueNotifier(0);
     _opacityNotifier = ValueNotifier(_option.opacity);
     _optionNotifier.addListener(_syncOpacity);
 
@@ -112,6 +318,9 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
       findSingleDanmaku: findSingleDanmaku,
       getViewWidth: () => _viewWidth,
       getViewHeight: () => _viewHeight,
+      getInFlightRasterCount: () => _inFlightRasters,
+      getPendingQueueLength: () => _pendingIdleQueue.length,
+      getOverBudgetFrameCount: () => _overBudgetFrameCount,
       scrollDanmaku: _scrollDanmakuItems,
       staticDanmaku: _staticDanmakuItems.value,
       specialDanmaku: _specialDanmakuItems,
@@ -127,7 +336,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     // 绘制的画布；每次重新激活都登记一次，保证房间指向当前这块画布。
     widget.createdController(_controller);
     if (_running && _hasItems && !_ticker.isActive) {
-      _ticker.start();
+      _startTicker();
     }
     // `activate` 处在构建阶段，此刻直接通知监听者会命中「build 期间
     // markNeedsBuild」；搬到当前帧结束之后再补一次重绘。
@@ -144,24 +353,38 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     if (devicePixelRatio != this.devicePixelRatio) {
       this.devicePixelRatio = devicePixelRatio;
+      _discardPendingRasterWork();
+      DmUtils.clearImageCache();
       for (var item in _scrollDanmakuItems) {
-        item.dispose();
+        item.clearRaster();
+        _rebuildItemRaster(item, forceSync: item.content.selfSend);
       }
       for (var item in _staticDanmakuItems.value) {
-        item.dispose();
+        item.clearRaster();
+        _rebuildItemRaster(item, forceSync: item.content.selfSend);
       }
       for (var item in _specialDanmakuItems) {
-        item.dispose();
+        item.clearRaster();
       }
     }
   }
 
   int _time = 0;
   void _tick(Duration elapsed) {
-    _tickNotifier.value = elapsed.inMilliseconds + _lastTick;
+    final elapsedUs = elapsed.inMicroseconds;
+    if (elapsedUs >= _lastPublishedTickUs &&
+        elapsedUs - _lastPublishedTickUs < minTickIntervalUs) {
+      return;
+    }
+    _lastPublishedTickUs = elapsedUs;
+    final currentTick = elapsed.inMilliseconds + _lastTick;
+    _tickNotifier.value = currentTick;
+    if (_specialDanmakuItems.isNotEmpty) {
+      _specialTickNotifier.value = currentTick;
+    }
     if (_time++ > 10) {
       _time = 0;
-      _lazyTick(_tickNotifier.value);
+      _lazyTick(currentTick);
     }
   }
 
@@ -184,6 +407,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     _clearDanmakus();
     _imageChanges.dispose();
     _tickNotifier.dispose();
+    _specialTickNotifier.dispose();
     _optionNotifier.removeListener(_syncOpacity);
     _opacityNotifier.dispose();
     _optionNotifier.dispose();
@@ -199,8 +423,88 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     // 空的（首帧前或尺寸刚变过），弹幕会因为「没有轨道可放」被静默丢掉。
     _ensureTracks();
 
-    bool added = false;
+    // 1) Cache hit bypasses layout/raster budget & in-flight limits.
+    final cached = DmUtils.takeCachedDanmakuImage(
+      content: content,
+      fontSize: _option.fontSize,
+      fontWeight: _option.fontWeight,
+      strokeWidth: _option.strokeWidth,
+      devicePixelRatio: devicePixelRatio,
+      fontFamily: _option.fontFamily,
+    );
 
+    if (cached != null) {
+      bool addedCached = false;
+      DanmakuItem<T> buildCachedItem(double yPos) => DanmakuItem<T>(
+            onImageChanged: _requestImagePaint,
+            onRasterInvalidated: (it) =>
+                _rebuildItemRaster(it, forceSync: it.content.selfSend),
+            fontFamily: _option.fontFamily,
+            yPosition: yPos,
+            xPosition: _viewWidth,
+            width: cached.width,
+            height: cached.height,
+            content: content,
+            image: cached.image,
+          )..setImagesActive(_running && _tickerModeEnabled);
+
+      for (var i = 0; i < _trackYPositions.length; i++) {
+        final yPosition = _trackYPositions[i];
+        if (addedCached = canAdd(yPosition, cached.width)) {
+          final item = buildCachedItem(yPosition);
+          if (content.type == DanmakuItemType.scroll) {
+            _scrollDanmakuItems.add(item);
+          } else if (_running) {
+            _staticDanmakuItems.add(item);
+          } else {
+            _staticDanmakuItems.value.add(item);
+          }
+          break;
+        }
+        if (content.type == DanmakuItemType.scroll &&
+            i == _trackYPositions.length - 1 &&
+            _option.massiveMode) {
+          addedCached = true;
+          _scrollDanmakuItems.add(buildCachedItem(
+            _trackYPositions[_random.nextInt(_trackYPositions.length)],
+          ));
+          break;
+        }
+      }
+      if (!addedCached) {
+        cached.image.dispose();
+      } else if (_running && !_ticker.isActive) {
+        _startTicker();
+      }
+      return;
+    }
+
+    // 2) Normal items obey 2ms per-frame layout budget and max 4 in-flight async rasters.
+    if (!_option.massiveMode &&
+        !content.selfSend &&
+        (_inFlightRasters >= maxInFlightRasters ||
+            (_frameNewItems >= 2 &&
+                _frameLayoutElapsedUs >= frameLayoutBudgetUs))) {
+      if (!_overBudgetCountedThisFrame) {
+        _overBudgetCountedThisFrame = true;
+        _overBudgetFrameCount++;
+      }
+      _scheduleFrameBudgetReset();
+      if (_pendingIdleQueue.length < maxPendingQueueSize) {
+        _pendingIdleQueue.addLast(content);
+        if (_inFlightRasters < maxInFlightRasters &&
+            _frameLayoutElapsedUs < frameLayoutBudgetUs) {
+          _scheduleIdleDrain();
+        }
+      }
+      return;
+    }
+
+    if (!content.selfSend) {
+      _frameNewItems++;
+    }
+    final frameWatch = Stopwatch()..start();
+    bool added = false;
     final paragraph = DmUtils.generateParagraph(
       content: content,
       fontSize: _option.fontSize,
@@ -208,21 +512,63 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
       fontFamily: _option.fontFamily,
     );
 
-    final danmakuWidth = (content.selfSend
-            ? paragraph.maxIntrinsicWidth + 4
-            : paragraph.maxIntrinsicWidth) +
-        _option.strokeWidth;
-    final danmakuHeight = paragraph.height + _option.strokeWidth;
+    try {
+      final danmakuWidth = (content.selfSend
+              ? paragraph.maxIntrinsicWidth + 4
+              : paragraph.maxIntrinsicWidth) +
+          _option.strokeWidth;
+      final danmakuHeight = paragraph.height + _option.strokeWidth;
 
-    DanmakuItem<T> getItem(double yPos) => DanmakuItem<T>(
-        onImageChanged: _requestImagePaint,
-        fontFamily: _option.fontFamily,
-        yPosition: yPos,
-        xPosition: _viewWidth,
-        width: danmakuWidth,
-        height: danmakuHeight,
-        content: content,
-        image: DmUtils.recordDanmakuImage(
+      DanmakuItem<T> buildAdmittedItem(double yPos) {
+        if (content.selfSend) {
+          final raster = DmUtils.acquireDanmakuImage(
+            contentParagraph: paragraph,
+            content: content,
+            fontSize: _option.fontSize,
+            fontWeight: _option.fontWeight,
+            strokeWidth: _option.strokeWidth,
+            devicePixelRatio: devicePixelRatio,
+            fontFamily: _option.fontFamily,
+          );
+          return DanmakuItem<T>(
+            onImageChanged: _requestImagePaint,
+            onRasterInvalidated: (it) =>
+                _rebuildItemRaster(it, forceSync: it.content.selfSend),
+            fontFamily: _option.fontFamily,
+            yPosition: yPos,
+            xPosition: _viewWidth,
+            width: danmakuWidth,
+            height: danmakuHeight,
+            content: content,
+            image: raster.image,
+          )
+            ..setImagesActive(_running && _tickerModeEnabled)
+            ..initializeInlineImages(
+              paragraph,
+              _option.fontSize,
+              _option.strokeWidth,
+            );
+        }
+
+        final item = DanmakuItem<T>(
+          onImageChanged: _requestImagePaint,
+          onRasterInvalidated: (it) =>
+              _rebuildItemRaster(it, forceSync: it.content.selfSend),
+          fontFamily: _option.fontFamily,
+          yPosition: yPos,
+          xPosition: _viewWidth,
+          width: danmakuWidth,
+          height: danmakuHeight,
+          content: content,
+          image: null,
+        )
+          ..setImagesActive(_running && _tickerModeEnabled)
+          ..initializeInlineImages(
+            paragraph,
+            _option.fontSize,
+            _option.strokeWidth,
+          );
+        final record = DmUtils.recordDanmakuPicture(
           contentParagraph: paragraph,
           content: content,
           fontSize: _option.fontSize,
@@ -230,52 +576,57 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
           strokeWidth: _option.strokeWidth,
           devicePixelRatio: devicePixelRatio,
           fontFamily: _option.fontFamily,
-        ))
-      ..setImagesActive(_running && _tickerModeEnabled)
-      ..initializeInlineImages(
-          paragraph, _option.fontSize, _option.strokeWidth);
+        );
+        _enqueuePictureJob(record, item);
+        return item;
+      }
 
-    for (var i = 0; i < _trackYPositions.length; i++) {
-      final yPosition = _trackYPositions[i];
+      for (var i = 0; i < _trackYPositions.length; i++) {
+        final yPosition = _trackYPositions[i];
 
-      if (added = canAdd(yPosition, danmakuWidth)) {
-        final item = getItem(yPosition);
-        if (content.type == DanmakuItemType.scroll) {
-          _scrollDanmakuItems.add(item);
-        } else {
-          if (_running) {
-            _staticDanmakuItems.add(item);
+        if (added = canAdd(yPosition, danmakuWidth)) {
+          final item = buildAdmittedItem(yPosition);
+          if (content.type == DanmakuItemType.scroll) {
+            _scrollDanmakuItems.add(item);
           } else {
-            _staticDanmakuItems.value.add(item);
+            if (_running) {
+              _staticDanmakuItems.add(item);
+            } else {
+              _staticDanmakuItems.value.add(item);
+            }
+          }
+          break;
+        }
+
+        if (content.type == DanmakuItemType.scroll &&
+            i == _trackYPositions.length - 1) {
+          if (content.selfSend) {
+            added = true;
+            _scrollDanmakuItems.add(buildAdmittedItem(_trackYPositions[0]));
+            break;
+          }
+
+          if (_option.massiveMode) {
+            added = true;
+            _scrollDanmakuItems.add(buildAdmittedItem(
+              _trackYPositions[_random.nextInt(_trackYPositions.length)],
+            ));
+            break;
           }
         }
-        break;
       }
-
-      if (content.type == DanmakuItemType.scroll &&
-          i == _trackYPositions.length - 1) {
-        if (content.selfSend) {
-          added = true;
-          _scrollDanmakuItems.add(getItem(_trackYPositions[0]));
-          break;
-        }
-
-        if (_option.massiveMode) {
-          added = true;
-          _scrollDanmakuItems.add(getItem(
-            _trackYPositions[_random.nextInt(_trackYPositions.length)],
-          ));
-          break;
-        }
-      }
+    } finally {
+      paragraph.dispose();
     }
 
-    paragraph.dispose();
+    frameWatch.stop();
+    if (!content.selfSend) {
+      _frameLayoutElapsedUs += frameWatch.elapsedMicroseconds;
+      _scheduleFrameBudgetReset();
+    }
 
     if (_running && added) {
-      if (!_ticker.isActive) {
-        _ticker.start();
-      }
+      _startTicker();
     }
   }
 
@@ -335,9 +686,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
               )),
         );
         if (_running) {
-          if (!_ticker.isActive) {
-            _ticker.start();
-          }
+          _startTicker();
         }
         break;
     }
@@ -350,7 +699,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     _setImagesActive(false);
     if (_ticker.isActive) {
       _lastTick = _tickNotifier.value;
-      _ticker.stop();
+      _stopTicker();
     }
   }
 
@@ -359,9 +708,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     if (!mounted) return;
     _running = true;
     _setImagesActive(_tickerModeEnabled);
-    if (!_ticker.isActive) {
-      _ticker.start();
-    }
+    _startTicker();
     _staticDanmakuItems.refresh();
   }
 
@@ -383,6 +730,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
   /// 不主动通知，屏幕上会一直留着上一帧的旧弹幕。
   void _repaintNow() {
     _tickNotifier.refresh();
+    _specialTickNotifier.refresh();
     _staticDanmakuItems.refresh();
   }
 
@@ -396,8 +744,8 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     if (!mounted) return;
     widget.createdController(_controller);
     _reapUnpaintable();
-    if (_running && _hasItems && !_ticker.isActive) {
-      _ticker.start();
+    if (_running && _hasItems) {
+      _startTicker();
     }
     _repaintNow();
   }
@@ -477,7 +825,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     final needRestart = _ticker.isActive && clearScroll && clearParagraph;
     if (needRestart) {
       _lastTick = _tickNotifier.value;
-      _ticker.stop();
+      _stopTicker();
     }
 
     /// 需要隐藏弹幕时清理已有弹幕
@@ -518,17 +866,18 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
 
     /// 清理已经存在的 Paragraph 缓存
     if (clearParagraph) {
-      DmUtils.updateSelfSendPaint(_option.strokeWidth);
+      _discardPendingRasterWork();
+      DmUtils.updateSelfSendPaint(option.strokeWidth);
       for (var item in _scrollDanmakuItems) {
         item.fontFamily = option.fontFamily;
-        item.dispose();
+        item.clearRaster();
       }
       for (var item in _staticDanmakuItems.value) {
         item.fontFamily = option.fontFamily;
-        item.dispose();
+        item.clearRaster();
       }
       for (var item in _specialDanmakuItems) {
-        item.dispose();
+        item.clearRaster();
       }
     }
 
@@ -545,6 +894,14 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
         areaChanged ||
         safeAreaChanged;
     _optionNotifier.value = option;
+    if (clearParagraph) {
+      for (var item in _scrollDanmakuItems) {
+        _rebuildItemRaster(item, forceSync: item.content.selfSend);
+      }
+      for (var item in _staticDanmakuItems.value) {
+        _rebuildItemRaster(item, forceSync: item.content.selfSend);
+      }
+    }
     if (fontSizeChanged) {
       _danmakuHeight = _textPainter.height;
     }
@@ -553,9 +910,10 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     }
 
     if (needRestart) {
-      _ticker.start();
+      _startTicker();
     } else if (nonOpacityOptionChanged) {
       _tickNotifier.refresh();
+      _specialTickNotifier.refresh();
       _staticDanmakuItems.refresh();
     }
   }
@@ -568,6 +926,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
   }
 
   void _clearDanmakus() {
+    _discardPendingRasterWork();
     for (var e in _scrollDanmakuItems) {
       e.dispose();
     }
@@ -627,21 +986,31 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
 
   @pragma("vm:prefer-inline")
   void _lazyTick(int tick) {
-    // 移除屏幕外滚动弹幕
-    _scrollDanmakuItems.removeWhere((item) => item.needRemove(item.expired));
+    // 移除屏幕外滚动弹幕（包含超时兜底，防止异常情况下长期滞留）
+    _scrollDanmakuItems.removeWhere((item) => item.needRemove(
+          item.expired ||
+              (!item.suspend &&
+                  item.drawTick != null &&
+                  (tick - item.drawTick!) >
+                      _option.durationInMilliseconds + 2000),
+        ));
     // 移除静态弹幕
     _staticDanmakuItems.removeWhere((item) => item.needRemove(!item.suspend &&
         item.drawTick != null &&
         (tick - item.drawTick!) >= _option.staticDurationInMilliseconds));
     // 移除高级弹幕
+    final hadSpecial = _specialDanmakuItems.isNotEmpty;
     _specialDanmakuItems.removeWhere((item) => item.needRemove(item.expired));
+    if (hadSpecial && _specialDanmakuItems.isEmpty) {
+      _specialTickNotifier.refresh();
+    }
     // 暂停动画
     if (_scrollDanmakuItems.isEmpty &&
         _specialDanmakuItems.isEmpty &&
         _staticDanmakuItems.value.isEmpty &&
         _ticker.isActive) {
       _lastTick = tick;
-      _ticker.stop();
+      _stopTicker();
     }
   }
 
@@ -738,7 +1107,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
                   RepaintBoundary.wrap(
                     IgnorePointer(
                         child: ValueListenableBuilder(
-                      valueListenable: _tickNotifier, // 与滚动弹幕共用控制器
+                      valueListenable: _specialTickNotifier,
                       builder: (context, value, child) {
                         return CustomPaint(
                           willChange: _running,

@@ -163,4 +163,41 @@ void main() {
     expect(adapter.isHostDowngraded('api.live.bilibili.com'), isFalse);
     adapter.close(force: true);
   });
+
+  test('临时连接失败降级支持 TTL 自动过期恢复，且 resetConnections 立即清除临时降级', () async {
+    var now = DateTime(2026, 12, 8, 12, 0, 0);
+    final h1 = _FakeAdapter();
+    final h2 = _FakeAdapter()
+      ..handler = (options) async {
+        throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.connectionError,
+        );
+      };
+    final adapter = AdaptiveHttp2Adapter(
+      http1Adapter: h1,
+      http2Adapter: h2,
+      transientDowngradeTtl: const Duration(minutes: 3),
+      clock: () => now,
+    );
+    final dio = Dio()..httpClientAdapter = adapter;
+
+    // 1. 临时连接错误触发短期降级
+    await dio.get('https://live.douyin.com/transient');
+    expect(adapter.isHostDowngraded('live.douyin.com'), isTrue);
+    expect(h1.requests.length, 1);
+
+    // 2. 过期前走 H1；过期后自动恢复 H2 探测
+    now = now.add(const Duration(minutes: 2));
+    expect(adapter.isHostDowngraded('live.douyin.com'), isTrue);
+    now = now.add(const Duration(minutes: 2));
+    expect(adapter.isHostDowngraded('live.douyin.com'), isFalse);
+
+    // 3. 再次触发降级后，调用 resetConnections() 立即清理临时降级
+    await dio.get('https://live.douyin.com/transient2');
+    expect(adapter.isHostDowngraded('live.douyin.com'), isTrue);
+    adapter.resetConnections();
+    expect(adapter.isHostDowngraded('live.douyin.com'), isFalse);
+    adapter.close(force: true);
+  });
 }

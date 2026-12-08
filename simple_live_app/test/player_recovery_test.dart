@@ -160,6 +160,33 @@ class _Douyin extends DouyinSite {
       detail.data as List<LivePlayQuality>;
 }
 
+class _Douyu extends DouyuSite {
+  int signRefreshes = 0;
+  int urlCalls = 0;
+
+  @override
+  Future<LiveRoomDetail> getRoomDetail({required String roomId}) async =>
+      _liveDetail(data: 'initial_sign');
+
+  @override
+  Future<String> refreshPlaySign(String roomId) async {
+    signRefreshes++;
+    return 'refreshed_sign';
+  }
+
+  @override
+  Future<LivePlayUrl> getPlayUrls({
+    required LiveRoomDetail detail,
+    required LivePlayQuality quality,
+  }) async {
+    urlCalls++;
+    return LivePlayUrl(urls: [
+      'https://first/live.flv?sign=${detail.data}',
+      'https://next/live.flv?sign=${detail.data}',
+    ]);
+  }
+}
+
 LiveRoomDetail _liveDetail({Object? data}) => LiveRoomDetail(roomId: '1', title: '', cover: '',
     userName: '', userAvatar: '', online: 0, status: true, url: '', data: data);
 
@@ -340,6 +367,22 @@ void main() {
     room.playUrls.addAll(urls);
     return room;
   }
+  testWidgets('抖音开流后无进度也无缓冲通知时切换同画质备用流', (tester) async {
+    final room = stalledDouyin(_Douyin(), [
+      'https://first/original.flv',
+      'https://next/original.m3u8',
+    ]);
+    room.hasPlayed.value = false;
+    room.setPlayer();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
+    expect(room.fake.opens, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(room.fake.opens, 2);
+    expect(room.currentLineIndex, 1);
+    expect(room.currentQuality, 0);
+    room.disposeStream();
+  });
   testWidgets('抖音短缓冲不切线，持续卡住四秒直接使用同画质备用流', (tester) async {
     final gate = Completer<LiveRoomDetail>();
     final source = _Douyin()..pending = gate.future;
@@ -356,10 +399,12 @@ void main() {
     expect(room.fake.opens, 1);
     expect(source.refreshes, 0);
     room.mediaBuffering(false);
+    room.disposeStream();
   });
   testWidgets('抖音线路用完后刷新房间，重开同一画质的新地址', (tester) async {
     final source = _Douyin();
-    final room = stalledDouyin(source, ['https://expired/live.flv']);
+    final room = stalledDouyin(source, ['https://expired/live.flv'])
+      ..recoveryBackoffJitterMs = () => 0;
     room.mediaError('断流');
     await tester.pump(const Duration(seconds: 3));
     expect(source.refreshes, 1);
@@ -368,6 +413,8 @@ void main() {
     expect(room.fake.opens, 1);
     room.mediaError('继续断流');
     await tester.pump(const Duration(seconds: 3));
+    expect(room.fake.opens, 1);
+    await tester.pump(const Duration(milliseconds: 500));
     expect(source.refreshes, 1);
     expect(room.fake.opens, 2);
     room.fake.state = const PlayerState(playing: true);
@@ -377,6 +424,7 @@ void main() {
     room.mediaError('稳定播放后再次断流');
     await tester.pump(const Duration(seconds: 3));
     expect(source.refreshes, 2);
+    room.disposeStream();
   });
   testWidgets('抖音刷新地址期间手动重开同一线路，迟到响应不打断播放', (tester) async {
     final gate = Completer<LiveRoomDetail>();
@@ -393,6 +441,7 @@ void main() {
     await tester.pump();
     expect(room.playUrls, ['https://first/live.flv']);
     expect(room.fake.opens, 1);
+    room.disposeStream();
   });
   testWidgets('抖音原画复用低档时，刷新线路后显示实际档位', (tester) async {
     final source = _Douyin()
@@ -413,6 +462,7 @@ void main() {
     expect(room.playUrls, ['https://fresh/1080p.flv']);
     expect(room.currentQualityInfo.value, '原画（实播蓝光）');
     expect(room.qualites[room.currentQuality].quality, '原画');
+    room.disposeStream();
   });
   testWidgets('Windows 抖音默认最高可用档，手选后线路和角标一致', (tester) async {
     final room = stalledDouyin(_Douyin(strictQuality: true), [
@@ -440,6 +490,7 @@ void main() {
     expect(room.currentQualityInfo.value, '超清');
     expect(room.playUrls, ['https://test/hd.flv']);
     expect(room.fake.opens, 2);
+    room.disposeStream();
   });
 
   testWidgets('Windows 抖音原画主线路打开失败后重试原画备用线路', (tester) async {
@@ -456,6 +507,7 @@ void main() {
     expect(room.currentLineIndex, 1);
     expect(room.currentQuality, 0);
     expect(room.currentQualityInfo.value, '原画');
+    room.disposeStream();
   });
 
   testWidgets('抖音原画和蓝光共用线路时，角标随手选档位更新', (tester) async {
@@ -481,6 +533,7 @@ void main() {
       expect(room.currentQualityInfo.value, label);
       expect(room.playUrls, ['https://shared/live.flv']);
     }
+    room.disposeStream();
   });
   testWidgets('抖音刷新返回相同线路时也更新实际档位', (tester) async {
     final source = _Douyin()
@@ -508,6 +561,7 @@ void main() {
     expect(source.refreshes, 1);
     expect(room.currentQualityInfo.value, '原画');
     expect(room.playUrls, ['https://shared/live.flv']);
+    room.disposeStream();
   });
   test('重试当前线路必须重新打开连接', () async {
     final room = _Room();
@@ -798,7 +852,7 @@ void main() {
     final source = _Bili();
     final room = _Room(
       source: Site(id: 'douyu', name: '', logo: '', liveSite: source),
-    );
+    )..recoveryBackoffJitterMs = () => 0;
     room.detail.value = _liveDetail();
     room.liveStatus.value = true;
     room.qualites.addAll([
@@ -810,9 +864,17 @@ void main() {
     room.playUrls.add('https://first/live.flv');
     room.hasPlayed.value = true;
 
+    const backoffWindows = [
+      Duration.zero,
+      Duration(milliseconds: 500),
+      Duration(seconds: 1),
+    ];
     for (var attempt = 0; attempt < 3; attempt++) {
       room.mediaError('断流');
       await tester.pump(const Duration(seconds: 3));
+      if (backoffWindows[attempt] > Duration.zero) {
+        await tester.pump(backoffWindows[attempt]);
+      }
       room.hasPlayed.value = true;
     }
 
@@ -870,5 +932,70 @@ void main() {
     }
     expect(room.fake.disposes, 1);
     if (!blocked.isCompleted) blocked.complete();
+  });
+
+  testWidgets('斗鱼断流恢复时调用 refreshPlaySign 更新签名与播放地址', (tester) async {
+    final douyu = _Douyu();
+    final room = _Room(
+      source: Site(id: 'douyu', name: '斗鱼', logo: '', liveSite: douyu),
+    );
+    room.detail.value = _liveDetail(data: 'initial_sign');
+    room.liveStatus.value = true;
+    room.qualites.add(LivePlayQuality(quality: '原画', data: 0));
+    room.currentQuality = 0;
+    room.currentLineIndex = 0;
+    room.playUrls.addAll([
+      'https://first/live.flv?sign=initial_sign',
+      'https://next/live.flv?sign=initial_sign',
+    ]);
+    room.hasPlayed.value = true;
+
+    room.mediaError('断流');
+    await tester.pump(const Duration(seconds: 3));
+    expect(douyu.signRefreshes, 1);
+    expect(douyu.urlCalls, 1);
+    expect(room.detail.value?.data, 'refreshed_sign');
+    expect(room.playUrls.first, contains('sign=refreshed_sign'));
+    expect(room.fake.opens, 1);
+  });
+
+  testWidgets('后台听播会话断流可后台恢复，后台自动暂停流断流则在回前台立即恢复',
+      (tester) async {
+    final settings = Get.find<AppSettingsController>();
+    settings.backgroundPauseDanmaku.value = false;
+    final huyaSource = Site(id: 'huya', name: '虎牙', logo: '', liveSite: _Huya());
+    // 1. 已开播且不自动暂停 -> 后台听播会话，允许后台断流恢复
+    settings.playerAutoPause.value = false;
+    final roomAudio = _Room(source: huyaSource);
+    roomAudio.detail.value = _liveDetail();
+    roomAudio.liveStatus.value = true;
+    roomAudio.hasPlayed.value = true;
+    roomAudio.playUrls.addAll(['https://first/live.flv', 'https://next/live.flv']);
+    roomAudio.currentLineIndex = 0;
+    roomAudio.didChangeAppLifecycleState(AppLifecycleState.paused);
+    roomAudio.mediaError('后台断流');
+    await tester.pump(const Duration(seconds: 3));
+    expect(roomAudio.fake.opens, 1);
+    roomAudio.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await tester.pump();
+
+    // 2. 开启后台自动暂停 -> 后台断流仅记录挂起恢复，返回前台后立即重连
+    settings.playerAutoPause.value = true;
+    final roomPaused = _Room(source: huyaSource);
+    roomPaused.detail.value = _liveDetail();
+    roomPaused.liveStatus.value = true;
+    roomPaused.hasPlayed.value = true;
+    roomPaused.playUrls.addAll(['https://first/live.flv', 'https://next/live.flv']);
+    roomPaused.currentLineIndex = 0;
+    roomPaused.didChangeAppLifecycleState(AppLifecycleState.paused);
+    roomPaused.mediaError('后台断流');
+    await tester.pump(const Duration(seconds: 3));
+    expect(roomPaused.fake.opens, 0);
+
+    roomPaused.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(roomPaused.fake.opens, 1);
+    roomAudio.disposeStream();
+    roomPaused.disposeStream();
   });
 }

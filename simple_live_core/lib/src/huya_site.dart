@@ -50,6 +50,10 @@ class HuyaSite implements LiveSite {
   LiveDanmaku getDanmaku() => HuyaDanmaku();
 
   @override
+  Future<dynamic> resolveDanmakuData(LiveRoomDetail detail) async =>
+      detail.danmakuData;
+
+  @override
   void prefetchRoom(String roomId) {}
 
   @override
@@ -294,7 +298,14 @@ class HuyaSite implements LiveSite {
         : line.flvAntiCode;
     if (line.lineType == HuyaLineType.flv) {
       try {
-        final token = await _getPlaybackToken(line.streamName);
+        // When H5 fallback antiCode is already available, bound WUP token wait
+        // so slow auth does not block stream startup for 8 seconds.
+        final token = await _getPlaybackToken(
+          line.streamName,
+          timeout: line.flvAntiCode.isNotEmpty
+              ? const Duration(milliseconds: 2500)
+              : const Duration(seconds: 6),
+        );
         if (token.isNotEmpty) antiCode = token;
       } catch (e) {
         CoreLog.error('虎牙原生鉴权失败，使用页面后备：${e.runtimeType}');
@@ -318,12 +329,13 @@ class HuyaSite implements LiveSite {
   }
 
   // 只共享正在进行的请求，后续恢复重新取得凭据，不永久缓存过期令牌。
-  Future<String> _getPlaybackToken(String stream) async {
+  Future<String> _getPlaybackToken(
+    String stream, {
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
     final pending = _tokenRequests[stream];
     if (pending != null) return pending;
-    final request = getCndTokenInfoEx(
-      stream,
-    ).timeout(const Duration(seconds: 8));
+    final request = getCndTokenInfoEx(stream).timeout(timeout);
     _tokenRequests[stream] = request;
     try {
       return await request;
@@ -465,7 +477,11 @@ class HuyaSite implements LiveSite {
 
   /// 走 mp.huya.com 的 JSON 接口：17KB / ~0.3s，
   /// 比拉 m.huya.com 整个 HTML（59KB / ~0.6s）再正则解析快一半。
-  Future<Map> _getProfileRoom(String roomId) async {
+  Future<Map> _getProfileRoom(
+    String roomId, {
+    Duration? receiveTimeout,
+    Duration? sendTimeout,
+  }) async {
     final result = await HttpClient.instance.getJson(
       "https://mp.huya.com/cache.php",
       queryParameters: {
@@ -478,9 +494,13 @@ class HuyaSite implements LiveSite {
         "user-agent": kUserAgent,
         "referer": "https://www.huya.com/$roomId",
       },
+      receiveTimeout: receiveTimeout,
+      sendTimeout: sendTimeout,
     );
-    final data = result["data"];
-    if (data is! Map) throw StateError('虎牙接口未返回房间数据');
+    final data = result is Map ? result["data"] : null;
+    if (data is! Map) {
+      throw CoreError('虎牙接口未返回房间数据', kind: CoreErrorKind.parse);
+    }
     return data;
   }
 
@@ -734,24 +754,41 @@ class HuyaSite implements LiveSite {
     );
   }
 
-  Future<Map> _getRoomInfo(String roomId) async {
+  Future<Map> _getRoomInfo(
+    String roomId, {
+    Duration? receiveTimeout,
+    Duration? sendTimeout,
+  }) async {
     var resultText = await HttpClient.instance.getText(
       "https://m.huya.com/$roomId",
       queryParameters: {},
       header: {"user-agent": kUserAgent},
+      receiveTimeout: receiveTimeout,
+      sendTimeout: sendTimeout,
     );
     var text = RegExp(
       r"window\.HNF_GLOBAL_INIT.=.\{[\s\S]*?\}[\s\S]*?</script>",
       multiLine: false,
     ).firstMatch(resultText)?.group(0);
-    var jsonText = text!
+    if (text == null) {
+      throw CoreError('虎牙页面未包含房间数据', kind: CoreErrorKind.parse);
+    }
+    var jsonText = text
         .replaceAll(RegExp(r"window\.HNF_GLOBAL_INIT.=."), '')
         .replaceAll("</script>", "")
         .replaceAllMapped(RegExp(r'function.*?\(.*?\).\{[\s\S]*?\}'), (match) {
       return '""';
     });
 
-    var jsonObj = json.decode(jsonText);
+    final dynamic jsonObj;
+    try {
+      jsonObj = json.decode(jsonText);
+    } on FormatException catch (e) {
+      throw CoreError('虎牙页面房间数据解析失败', kind: CoreErrorKind.parse, cause: e);
+    }
+    if (jsonObj is! Map) {
+      throw CoreError('虎牙页面房间数据格式异常', kind: CoreErrorKind.parse);
+    }
     var topSid = int.tryParse(
       RegExp(r'lChannelId":([0-9]+)').firstMatch(resultText)?.group(1) ?? "0",
     );
@@ -859,13 +896,20 @@ class HuyaSite implements LiveSite {
       return LiveFollowStatus(isLive: isLive, needsDetailFallback: true);
     }
     try {
-      final room = await _getProfileRoom(roomId)
-          .timeout(const Duration(seconds: 4));
+      final room = await _getProfileRoom(
+        roomId,
+        receiveTimeout: const Duration(milliseconds: 2500),
+        sendTimeout: const Duration(milliseconds: 2500),
+      ).timeout(const Duration(seconds: 3));
       final liveStatus = room['liveStatus']?.toString();
       if (liveStatus == 'ON' || liveStatus == 'OFF') {
         final isLive = liveStatus == 'ON';
         final live = (room['liveData'] as Map?) ?? const {};
         final resolved = live['profileRoom']?.toString().trim();
+        final validResolved =
+            resolved != null && resolved.isNotEmpty && resolved != '0'
+                ? resolved
+                : null;
         final onlineVal =
             int.tryParse('${live['userCount'] ?? live['totalCount'] ?? ''}') ??
                 0;
@@ -879,8 +923,7 @@ class HuyaSite implements LiveSite {
         final title = intro.isNotEmpty ? intro : live['roomName']?.toString();
         return LiveFollowStatus(
           isLive: isLive,
-          resolvedRoomId:
-              resolved != null && resolved.isNotEmpty ? resolved : null,
+          resolvedRoomId: validResolved,
           online: isLive && onlineVal > 0 ? onlineVal : null,
           categoryName: firstCategoryName([
             live['gameFullName'],
@@ -892,13 +935,22 @@ class HuyaSite implements LiveSite {
         );
       }
     } catch (error) {
+      if (error is CoreError && error.kind == CoreErrorKind.cancelled) {
+        rethrow;
+      }
       CoreLog.error(error);
     }
 
-    final room = await _getRoomInfo(roomId);
+    final room = await _getRoomInfo(
+      roomId,
+      receiveTimeout: const Duration(milliseconds: 3500),
+      sendTimeout: const Duration(milliseconds: 3500),
+    );
     final roomInfo = room['roomInfo'] is Map ? room['roomInfo'] as Map : null;
     final status = int.tryParse('${roomInfo?["eLiveStatus"]}');
-    if (status == null) throw StateError('虎牙房间未返回直播状态');
+    if (status == null) {
+      throw CoreError('虎牙房间未返回直播状态', kind: CoreErrorKind.parse);
+    }
     final isLive = status == 2;
     final tLiveInfo =
         roomInfo?['tLiveInfo'] is Map ? roomInfo!['tLiveInfo'] as Map : null;
@@ -909,6 +961,10 @@ class HuyaSite implements LiveSite {
         (tLiveInfo?['lProfileRoom'] ?? tProfileInfo?['lProfileRoom'])
             ?.toString()
             .trim();
+    final validResolved =
+        resolved != null && resolved.isNotEmpty && resolved != '0'
+            ? resolved
+            : null;
     final onlineVal = int.tryParse('${tLiveInfo?['lTotalCount'] ?? ''}') ?? 0;
     final rawStart = tLiveInfo?['lStartTime']?.toString().trim();
     final showTime = isLive &&
@@ -920,7 +976,7 @@ class HuyaSite implements LiveSite {
     final title = intro.isNotEmpty ? intro : tLiveInfo?['sRoomName']?.toString();
     return LiveFollowStatus(
       isLive: isLive,
-      resolvedRoomId: resolved != null && resolved.isNotEmpty ? resolved : null,
+      resolvedRoomId: validResolved,
       online: isLive && onlineVal > 0 ? onlineVal : null,
       categoryName: firstCategoryName([
         tLiveInfo?['sGameFullName'],

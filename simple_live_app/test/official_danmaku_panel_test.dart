@@ -113,9 +113,11 @@ class _Controller extends PlatformInAppWebViewController {
           Map<String, dynamic> arguments = const {},
           ContentWorld? contentWorld}) async {
     if(simulateComposer && functionBody==OfficialComposerTransport.submit) {
-      final bridge=handlers[arguments['handler']]!;
-      expect(await bridge([{'action':'edit'}]),isTrue);
-      expect(await bridge([{'action':'submit','x':10,'y':10}]),isTrue);
+      if (arguments['useDomBridge'] != true) {
+        final bridge=handlers[arguments['handler']]!;
+        expect(await bridge([{'action':'edit'}]),isTrue);
+        expect(await bridge([{'action':'submit','x':10,'y':10}]),isTrue);
+      }
       final state=handlers['simpleLiveDanmakuState']!;
       state([{'status':'sending','message':'发送中','documentId':'fixture','id':1}]);
       state([{'status':'sent','message':'平台已确认发送','documentId':'fixture','id':1,'text':arguments['text'],'userId':'123'}]);
@@ -157,15 +159,44 @@ class _View extends PlatformInAppWebViewWidget {
   void dispose() {}
 }
 
+class _Headless extends PlatformHeadlessInAppWebView {
+  _Headless(super.params, {required this.connect}) : super.implementation();
+
+  final bool connect;
+  final controller = _Controller()..simulateComposer = true;
+  int disposals = 0;
+
+  @override
+  Future<void> run() async {
+    if (connect) {
+      params.onWebViewCreated?.call(params.controllerFromPlatform!(controller));
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposals++;
+  }
+}
+
 class _Platform extends InAppWebViewPlatform {
   final views = <_View>[];
+  final headlessViews = <_Headless>[];
   final created = <_Environment>[];
   Completer<void>? gate;
   bool fail = false;
+  bool connectHeadless = true;
   Object? creationError;
   @override
   PlatformWebViewEnvironment createPlatformWebViewEnvironmentStatic() =>
       _Environment(this);
+  @override
+  PlatformHeadlessInAppWebView createPlatformHeadlessInAppWebView(
+      PlatformHeadlessInAppWebViewCreationParams params) {
+    final view = _Headless(params, connect: connectHeadless);
+    headlessViews.add(view);
+    return view;
+  }
   @override
   PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
       PlatformInAppWebViewWidgetCreationParams params) {
@@ -191,6 +222,56 @@ void main() {
     platform = _Platform();
     InAppWebViewPlatform.instance = platform;
     PathProviderPlatform.instance = _Paths();
+  });
+
+  for (final (site, host) in [
+    ('huya', 'www.huya.com'),
+    ('douyin', 'live.douyin.com'),
+  ]) {
+    testWidgets('$site Android mounts the headless sender only on input',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: ApiDanmakuPanel(
+        siteId: site,
+        roomId: '1',
+        focusRequest: 0,
+        resolveLoginView: () => null,
+        lazyOfficialHost: true,
+        isAndroidHost: true,
+      ))));
+      await tester.pump(const Duration(seconds: 4));
+      expect(platform.headlessViews, isEmpty);
+      await tester.enterText(find.byType(TextField), 'fixture text');
+      await tester.pump();
+      final view = platform.headlessViews.single;
+      expect(view.params.initialUrlRequest?.url?.host, host);
+      expect(view.params.initialSettings?.userAgent, contains('Chrome'));
+      expect(view.params.initialUserScripts, isNotEmpty);
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          isEmpty);
+      expect(view.controller.nativeCalls, isEmpty);
+      expect(platform.created, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      expect(view.disposals, 1);
+    });
+  }
+
+  testWidgets('Android can close the room before the native WebView connects',
+      (tester) async {
+    platform.connectHeadless = false;
+    final transport = OfficialComposerTransport();
+    await tester.pumpWidget(MaterialApp(home: OfficialDanmakuPanel(
+      siteId: 'huya', siteName: '虎牙',
+      roomUri: Uri.https('www.huya.com', '/1'),
+      composerTransport: transport, isAndroidHost: true,
+      expanded: false, focusRequest: 0,
+      onExpandedChanged: (_) {}, onFocusedChanged: (_) {},
+    )));
+    await tester.pumpWidget(const SizedBox());
+    expect(platform.headlessViews.single.disposals, 1);
+    expect(tester.takeException(), isNull);
+    await transport.dispose();
   });
 
   testWidgets('common composer transport waits for SDK confirmation and carries identity', (tester) async {
@@ -447,7 +528,8 @@ void main() {
   testWidgets(
       'inline panel keeps the native draft and browser on expand, resize and Enter',
       (tester) async {
-    final room = Get.put<LiveRoomController>(_Room());
+    final room = Get.put<LiveRoomController>(_Room())
+      ..firstFrameRendered.value = true;
     addTearDown(Get.reset);
     room.detail.value = LiveRoomDetail(
         roomId: '1',
@@ -558,6 +640,7 @@ void main() {
     testWidgets('$site hidden protocol host cannot intercept common input or resize chat', (tester) async {
       final room=Get.put<LiveRoomController>(_Room(site:site));addTearDown(Get.reset);
       room.detail.value=LiveRoomDetail(roomId:'1',title:'',cover:'',userName:'',userAvatar:'',online:0,status:true,url:'https://example.invalid/1');
+      room.firstFrameRendered.value=true;
       var taps=0;
       const key=ValueKey('messages');
       await tester.pumpWidget(GetMaterialApp(home:Scaffold(body:SizedBox(height:600,

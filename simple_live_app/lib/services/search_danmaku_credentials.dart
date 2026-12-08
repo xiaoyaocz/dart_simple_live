@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:get/get.dart';
+import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/search_web_session.dart';
 
 typedef SearchLoginView = ({
@@ -13,11 +16,20 @@ class SearchDanmakuCredentials {
       {required this.siteId,
       this.existingView,
       this.isExistingViewCurrent,
-      this.resolveView});
+      this.resolveView,
+      bool? isAndroid,
+      Future<Map<String, String>> Function(Uri uri)? androidCookieReader,
+      String? Function()? bilibiliAccountCookie})
+      : _isAndroid = isAndroid ?? Platform.isAndroid,
+        _androidCookieReader = androidCookieReader,
+        _bilibiliAccountCookie = bilibiliAccountCookie;
   final String siteId;
   final InAppWebViewController? existingView;
   final bool Function()? isExistingViewCurrent;
   final SearchLoginView? Function()? resolveView;
+  final bool _isAndroid;
+  final Future<Map<String, String>> Function(Uri uri)? _androidCookieReader;
+  final String? Function()? _bilibiliAccountCookie;
   Future<WebViewEnvironment>? _environment;
   bool _closed = false;
   bool? _direct;
@@ -42,6 +54,25 @@ class SearchDanmakuCredentials {
     };
     if (!allowed || uri.scheme != 'https')
       throw StateError('Unexpected credential origin');
+    if (_isAndroid) {
+      final readCookies = _androidCookieReader;
+      final cookies = readCookies != null
+          ? await readCookies(uri)
+          : await _readAndroidCookies(uri);
+      if (_closed) throw StateError('Credentials closed');
+      if (siteId == 'bilibili' && !_hasLogin(cookies)) {
+        final rawAccountCookie = (_bilibiliAccountCookie ??
+                () => Get.isRegistered<BiliBiliAccountService>()
+                    ? BiliBiliAccountService.instance.cookie
+                    : null)
+            .call();
+        if (rawAccountCookie != null && rawAccountCookie.trim().isNotEmpty) {
+          final parsed = _parseCookieString(rawAccountCookie);
+          if (_hasLogin(parsed)) return parsed;
+        }
+      }
+      return cookies;
+    }
     final active = resolveView?.call();
     final view = active?.view ?? existingView;
     final isCurrent = active?.isCurrent ?? isExistingViewCurrent;
@@ -88,6 +119,28 @@ class SearchDanmakuCredentials {
     }
     _bound = true;
     return cookies;
+  }
+
+  static Map<String, String> _parseCookieString(String raw) {
+    final result = <String, String>{};
+    for (final part in raw.split(';')) {
+      final index = part.indexOf('=');
+      if (index <= 0) continue;
+      final key = part.substring(0, index).trim();
+      final value = part.substring(index + 1).trim();
+      if (key.isNotEmpty) result[key] = value;
+    }
+    return result;
+  }
+
+  Future<Map<String, String>> _readAndroidCookies(Uri uri) async {
+    final cookies =
+        await CookieManager.instance().getCookies(url: WebUri(uri.toString()));
+    if (_closed) throw StateError('Credentials closed');
+    return {
+      for (final c in cookies)
+        if (c.name.isNotEmpty) c.name: '${c.value ?? ''}'
+    };
   }
 
   bool _hasLogin(Map<String, String> cookies) => switch (siteId) {

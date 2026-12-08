@@ -46,6 +46,8 @@ class BiliBiliDanmaku implements LiveDanmaku {
   @override
   Function(LiveMessage msg)? onMessage;
   @override
+  Function(List<LiveMessage> msgs)? onMessageBatch;
+  @override
   Function(String msg)? onClose;
   @override
   Function()? onReady;
@@ -112,8 +114,11 @@ class BiliBiliDanmaku implements LiveDanmaku {
   @override
   Future stop() async {
     onMessage = null;
+    onMessageBatch = null;
     onClose = null;
+    onReady = null;
     webScoketUtils?.close();
+    webScoketUtils = null;
   }
 
   List<int> encodeData(String msg, int action) {
@@ -146,38 +151,18 @@ class BiliBiliDanmaku implements LiveDanmaku {
 
   void decodeMessage(List<int> data) {
     try {
-      //协议版本。0为JSON，可以直接解析；1为房间人气值,Body为4位Int32；2为压缩过Buffer，需要解压再处理
-      int protocolVersion = readInt(data, 6, 2);
-      //操作类型。3=心跳回应，内容为房间人气值；5=通知，弹幕、广播等全部信息；8=进房回应，空
-      int operation = readInt(data, 8, 4);
-      //内容
-      var body = data.skip(16).toList();
-      if (operation == 3) {
-        var online = readInt(body, 0, 4);
-
-        onMessage?.call(
-          LiveMessage(
-            type: LiveMessageType.online,
-            data: online,
-            color: LiveMessageColor.white,
-            message: "",
-            userName: "",
-          ),
-        );
-      } else if (operation == 5) {
-        if (protocolVersion == 2) {
-          body = zlib.decode(body);
-        } else if (protocolVersion == 3) {
-          body = brotli.decode(body);
-        }
-
-        var text = utf8.decode(body, allowMalformed: true);
-
-        var group =
-            text.split(RegExp(r"[\x00-\x1f]+", unicode: true, multiLine: true));
-        for (var item
-            in group.where((x) => x.length > 2 && x.startsWith('{'))) {
-          parseMessage(item);
+      final batch = <LiveMessage>[];
+      _decodePackets(data, batch);
+      if (batch.isEmpty) return;
+      final batchHandler = onMessageBatch;
+      if (batchHandler != null) {
+        batchHandler(batch);
+        return;
+      }
+      final singleHandler = onMessage;
+      if (singleHandler != null) {
+        for (final item in batch) {
+          singleHandler(item);
         }
       }
     } catch (e) {
@@ -185,9 +170,64 @@ class BiliBiliDanmaku implements LiveDanmaku {
     }
   }
 
-  void parseMessage(String jsonMessage) {
+  void _decodePackets(List<int> data, List<LiveMessage> batch) {
+    final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+    var offset = 0;
+    while (offset + 16 <= bytes.length) {
+      final packLen = readInt(bytes, offset, 4);
+      final headerLen = readInt(bytes, offset + 4, 2);
+      final protocolVersion = readInt(bytes, offset + 6, 2);
+      final operation = readInt(bytes, offset + 8, 4);
+      if (headerLen < 16 || packLen < headerLen || offset + packLen > bytes.length) {
+        break;
+      }
+      final bodyStart = offset + headerLen;
+      final packEnd = offset + packLen;
+      final body = Uint8List.sublistView(bytes, bodyStart, packEnd);
+      offset = packEnd;
+
+      if (operation == 3) {
+        if (body.length >= 4) {
+          final online = readInt(body, 0, 4);
+          batch.add(
+            LiveMessage(
+              type: LiveMessageType.online,
+              data: online,
+              color: LiveMessageColor.white,
+              message: "",
+              userName: "",
+            ),
+          );
+        }
+      } else if (operation == 5) {
+        try {
+          if (protocolVersion == 2) {
+            _decodePackets(zlib.decode(body), batch);
+          } else if (protocolVersion == 3) {
+            _decodePackets(brotli.decode(body), batch);
+          } else {
+            final text = utf8.decode(body, allowMalformed: true);
+            parseMessage(text, batch: batch);
+          }
+        } catch (e) {
+          CoreLog.error(e);
+        }
+      }
+    }
+  }
+
+  void parseMessage(String jsonMessage, {List<LiveMessage>? batch}) {
+    void emit(LiveMessage msg) {
+      if (batch != null) {
+        batch.add(msg);
+      } else {
+        onMessage?.call(msg);
+      }
+    }
+
     try {
       var obj = json.decode(jsonMessage);
+      if (obj is! Map) return;
       var cmd = obj["cmd"].toString();
       if (cmd.contains("DANMU_MSG")) {
         if (obj["info"] != null && obj["info"].length != 0) {
@@ -198,14 +238,14 @@ class BiliBiliDanmaku implements LiveDanmaku {
             var liveMsg = LiveMessage(
               type: LiveMessageType.chat,
               userName: username,
-                userId: obj['info'][2][0]?.toString(),
+              userId: obj['info'][2][0]?.toString(),
               message: message,
               parts: EmoticonParser.bilibili(obj['info'], message),
               color: color == 0
                   ? LiveMessageColor.white
                   : LiveMessageColor.numberToColor(color),
             );
-            onMessage?.call(liveMsg);
+            emit(liveMsg);
           }
         }
       } else if (cmd == "SUPER_CHAT_MESSAGE") {
@@ -234,7 +274,7 @@ class BiliBiliDanmaku implements LiveDanmaku {
           color: LiveMessageColor.white,
           data: sc,
         );
-        onMessage?.call(liveMsg);
+        emit(liveMsg);
       }
     } catch (e) {
       CoreLog.error(e);

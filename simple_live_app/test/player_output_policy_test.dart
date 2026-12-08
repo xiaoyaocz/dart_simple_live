@@ -51,6 +51,12 @@ void main() {
       expect(config.vo, isNull);
       expect(config.hwdec, isNull);
     }
+    expect(policy.audioOutputs.keys, ['auto', 'wasapi', 'openal']);
+    expect(policy.audioOutput('openal'), 'openal');
+    expect(policy.audioSelection('directsound'), 'auto');
+    expect(policy.audioOutput('directsound'), 'wasapi');
+    expect(policy.audioSelection('winmm'), 'auto');
+    expect(policy.audioOutput('winmm'), 'wasapi');
     expect(policy.audioOutput('audiotrack'), 'wasapi');
   });
 

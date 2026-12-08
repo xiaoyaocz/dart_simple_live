@@ -122,4 +122,12 @@ class RoomStartupCache {
       if (identical(_ready[key]?.$1, request)) _ready.remove(key);
     }
   }
+
+  /// 低内存或账号状态变化时清空全部短时进房预热缓存。
+  void clear() {
+    _ready.clear();
+    _pending.clear();
+    _consumers.clear();
+    _speculative.clear();
+  }
 }

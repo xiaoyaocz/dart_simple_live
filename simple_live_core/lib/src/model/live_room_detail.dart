@@ -75,6 +75,31 @@ class LiveRoomDetail {
     this.webParentCategoryName,
   });
 
+  LiveRoomDetail copyWith({
+    dynamic data,
+    dynamic danmakuData,
+  }) =>
+      LiveRoomDetail(
+        roomId: roomId,
+        title: title,
+        cover: cover,
+        userName: userName,
+        userAvatar: userAvatar,
+        online: online,
+        introduction: introduction,
+        notice: notice,
+        status: status,
+        data: data ?? this.data,
+        danmakuData: danmakuData ?? this.danmakuData,
+        url: url,
+        isRecord: isRecord,
+        showTime: showTime,
+        categoryId: categoryId,
+        categoryName: categoryName,
+        leafCategoryName: leafCategoryName,
+        webParentCategoryName: webParentCategoryName,
+      );
+
   @override
   String toString() {
     return json.encode({

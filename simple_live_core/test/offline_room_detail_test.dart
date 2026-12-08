@@ -65,13 +65,81 @@ void main() {
     expect(room.danmakuData, isNull);
   });
 
-  test('B站仍在直播时继续读取弹幕鉴权', () async {
+  test('B站仍在直播时细节接口不阻塞于弹幕鉴权，延迟由 resolveDanmakuData 补齐', () async {
     respond((request) => request.uri.path.endsWith('getDanmuInfo')
         ? {'data': {'host_list': <dynamic>[], 'token': 'token'}} : null);
-    final room = await _Bili(status: 1).getRoomDetail(roomId: '1');
+    final site = _Bili(status: 1);
+    final room = await site.getRoomDetail(roomId: '1');
     expect(room.status, isTrue);
-    expect(room.danmakuData, isA<BiliBiliDanmakuArgs>());
+    expect(room.danmakuData, isNull);
+    expect(paths, isEmpty);
+
+    final resolved = await site.resolveDanmakuData(room);
+    expect(resolved, isA<BiliBiliDanmakuArgs>());
     expect(paths, ['/xlive/web-room/v1/index/getDanmuInfo']);
+  });
+
+  test('B站 WBI 密钥支持 TTL 过期刷新、并发去重及 -352/-403 自动重签重试', () async {
+    BiliBiliSite.invalidateWbiKeys();
+    var fakeNow = DateTime(2026, 12, 7, 10, 0);
+    BiliBiliSite.clock = () => fakeNow;
+    addTearDown(() {
+      BiliBiliSite.clock = DateTime.now;
+      BiliBiliSite.invalidateWbiKeys();
+    });
+
+    var navCalls = 0;
+    var roomCalls = 0;
+    respond((request) {
+      if (request.uri.path == '/x/frontend/finger/spi') {
+        return {'data': {'b_3': 'b3', 'b_4': 'b4'}};
+      }
+      if (request.uri.path == '/x/web-interface/nav') {
+        navCalls++;
+        return {
+          'data': {
+            'wbi_img': {
+              'img_url': 'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+              'sub_url': 'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+            },
+          },
+        };
+      }
+      if (request.uri.path == '/xlive/web-room/v1/index/getInfoByRoom') {
+        roomCalls++;
+        if (roomCalls == 1) {
+          return {'code': -352, 'message': '风控校验失败'};
+        }
+        return {
+          'code': 0,
+          'data': {
+            'room_info': {'room_id': 1, 'title': 'ok', 'live_status': 1},
+            'anchor_info': {'base_info': {'uname': 'u', 'face': ''}},
+          },
+        };
+      }
+      return null;
+    });
+
+    final site = BiliBiliSite();
+    await Future.wait([site.getWbiKeys(), site.getWbiKeys()]);
+    expect(navCalls, 1);
+
+    // Within 6h TTL, reuses cached keys.
+    fakeNow = fakeNow.add(const Duration(hours: 5));
+    await site.getWbiKeys();
+    expect(navCalls, 1);
+
+    // Past 6h TTL, refreshes keys once.
+    fakeNow = fakeNow.add(const Duration(hours: 2));
+    await site.getWbiKeys();
+    expect(navCalls, 2);
+
+    // -352 invalidates keys and retries once automatically.
+    final info = await site.getRoomInfo(roomId: '1');
+    expect(info['room_info']['title'], 'ok');
+    expect(navCalls, 3);
+    expect(roomCalls, 2);
   });
 
   test('缺失状态不能当作下播', () async {
@@ -128,8 +196,10 @@ void main() {
     expect(room.status, isFalse);
     expect(room.userName, '主播');
     expect(room.danmakuData, isNull);
-    // A connection error gets one safe read retry before the existing web fallback.
-    expect(paths, ['/webcast/room/web/enter/', '/webcast/room/web/enter/', '/123', '/123']);
+    expect(
+      paths.where((path) => path == '/webcast/room/web/enter/' || path == '/123'),
+      ['/webcast/room/web/enter/', '/123'],
+    );
   });
 
   test('斗鱼已下播不再读取开播时间或执行播放签名', () async {

@@ -30,7 +30,7 @@ class HomeController extends GetxController
       },
     );
     for (var site in Sites.supportSites) {
-      Get.put(HomeListController(site), tag: site.id);
+      Get.lazyPut(() => HomeListController(site), tag: site.id, fenix: true);
     }
 
     super.onInit();

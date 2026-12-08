@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:simple_live_app/services/desktop_window_mode.dart';
 import 'dart:io';
 import 'package:auto_orientation_v2/auto_orientation_v2.dart';
 import 'package:device_info_plus/device_info_plus.dart';
@@ -22,10 +23,12 @@ import 'package:simple_live_app/app/constant.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/modules/live_room/player/mobile_video_quality.dart';
+import 'package:simple_live_app/modules/live_room/player/player_pool.dart';
+import 'package:simple_live_app/modules/live_room/player/player_profile.dart';
 import 'package:simple_live_app/modules/live_room/player/windows_video_quality.dart';
-import 'package:simple_live_app/services/system_proxy_service.dart';
 import 'package:simple_live_app/services/native_refresh_controller.dart';
 import 'package:simple_live_app/services/playback_diagnostics.dart';
+import 'package:simple_live_app/services/startup_trace.dart';
 import 'package:simple_live_app/services/windows_shader_assets.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
@@ -35,8 +38,18 @@ mixin PlayerMixin {
   GlobalKey globalDanmuKey = GlobalKey();
   Future<void>? _playerInitialization;
   bool get hasInitializedPlayer => _playerInitialization != null;
+  NativePlayer? tryNativePlatform() {
+    try {
+      final p = player.platform;
+      return p is NativePlayer ? p : null;
+    } catch (_) {
+      return null;
+    }
+  }
   bool get isPlayerClosing => false;
-  @visibleForTesting
+  bool get isBackgroundForWakelock => false;
+  bool get isAudioOnlyForWakelock => false;
+  bool _wakelockHeld = false;
   bool get isWindowsPlayback => Platform.isWindows;
   @visibleForTesting
   bool get isAndroidPlayback => Platform.isAndroid;
@@ -44,28 +57,92 @@ mixin PlayerMixin {
   bool get isIosPlayback => Platform.isIOS;
   bool get isMobilePlayback => isAndroidPlayback || isIosPlayback;
   double get windowsDisplayHz => 0;
-  bool _mobileInterpolationWasEnabled = false;
   Size? _windowsViewportSize;
   double _windowsViewportDpr = 1.0;
   ({int width, int height})? _appliedWindowsOutputSize;
   Timer? _windowsOutputResizeTimer;
+  WindowsVideoProfileDecision? _appliedWindowsProfileDecision;
+  bool _windowsQualityDegraded = false;
+  int _windowsQualityDegradeCount = 0;
+  bool _windowsQualityDegradeLocked = false;
+  Timer? _windowsQualityRetryTimer;
+  bool get isWindowsQualityDegraded => _windowsQualityDegraded;
+  bool get isWindowsQualityDegradeLocked => _windowsQualityDegradeLocked;
   PlaybackDiagnostics? playbackDiagnostics;
   final startupTiming = ''.obs;
   void playbackSample(PlaybackSnapshot sample) {}
 
-  /// 播放器实例
-  late final player = Player(
-    configuration: PlayerConfiguration(
-      title: "Simple Live Player",
-      bufferSize: AppSettingsController.instance.playerBufferSize.value
-              .clamp(16, 256) *
-          1024 *
-          1024,
-      logLevel: AppSettingsController.instance.logEnable.value
-          ? MPVLogLevel.warn
-          : MPVLogLevel.error,
-    ),
-  );
+  PooledPlayerEntry? _ownedPoolEntry;
+  VideoController? _fallbackVideoController;
+  bool _reusedPooledPlayer = false;
+  bool get usedPooledPlayer => _reusedPooledPlayer;
+  NetworkClass get currentNetworkClass => NetworkClass.wifi;
+
+  bool get _usePlayerPool =>
+      isMobilePlayback && !Platform.environment.containsKey('FLUTTER_TEST');
+
+  PooledPlayerEntry _ensureOwnedPlayer() {
+    final existing = _ownedPoolEntry;
+    if (existing != null) return existing;
+    final settings = AppSettingsController.instance;
+    final bufferMb = settings.playerBufferSize.value.clamp(16, 256);
+    final logLevel =
+        settings.logEnable.value ? MPVLogLevel.warn : MPVLogLevel.error;
+    final configKey = PlayerPool.buildConfigKey(
+      bufferSizeMb: bufferMb,
+      logLevel: logLevel,
+      custom: settings.customPlayerOutput.value,
+      compatibility: settings.playerCompatMode.value,
+      hardwareDecode: settings.hardwareDecode.value,
+      videoOutput: settings.videoOutputDriver.value,
+      hardwareDecoder: settings.videoHardwareDecoder.value,
+      audioOutput: settings.customPlayerOutput.value
+          ? settings.audioOutputDriver.value
+          : (isWindowsPlayback ? settings.windowsAudioOutput.value : ''),
+    );
+
+    PooledPlayerEntry createEntry() {
+      final createdPlayer = Player(
+        configuration: PlayerConfiguration(
+          title: "Simple Live Player",
+          bufferSize: bufferMb * 1024 * 1024,
+          logLevel: logLevel,
+        ),
+      );
+      final createdController = VideoController(
+        createdPlayer,
+        configuration: settings.outputPolicy.videoConfiguration(
+          custom: settings.customPlayerOutput.value,
+          compatibility: settings.playerCompatMode.value,
+          hardwareDecode: settings.hardwareDecode.value,
+          videoOutput: settings.videoOutputDriver.value,
+          hardwareDecoder: settings.videoHardwareDecoder.value,
+        ),
+      );
+      return PooledPlayerEntry(
+        player: createdPlayer,
+        videoController: createdController,
+        configKey: configKey,
+      );
+    }
+
+    if (_usePlayerPool) {
+      final acquired = PlayerPool.instance.acquire(
+        configKey: configKey,
+        create: createEntry,
+      );
+      _ownedPoolEntry = acquired.entry;
+      _reusedPooledPlayer = acquired.reused;
+      return acquired.entry;
+    }
+    final created = createEntry();
+    _ownedPoolEntry = created;
+    _reusedPooledPlayer = false;
+    return created;
+  }
+
+  /// 播放器实例（移动端经 PlayerPool 复用最近闲置实例以缩短切房初始化耗时）
+  Player get player => _ensureOwnedPlayer().player;
 
   /// 同一播放器只配置一次；失败时允许下次打开直播流重新尝试。
   Future<void> initializePlayer() async {
@@ -86,74 +163,127 @@ mixin PlayerMixin {
     }
   }
 
-  String playbackBufferWait({bool adaptive = false}) =>
-      switch (AppSettingsController.instance.playerBufferMode.value) {
-        1 => '2.5',
-        2 => isWindowsPlayback ? '0.3' : '0.5',
-        _ when adaptive => isWindowsPlayback ? '1.5' : '2',
-        _ => isWindowsPlayback ? '0.5' : '0.8',
-      };
+  PlayerProfile buildPlayerProfile({
+    PlayerBufferPhase phase = PlayerBufferPhase.startup,
+    bool isHls = false,
+    NetworkClass? networkClass,
+  }) {
+    final settings = AppSettingsController.instance;
+    return PlayerProfile(
+      platform: PlayerPlatformKind.fromFlags(
+        isWindows: isWindowsPlayback,
+        isAndroid: isAndroidPlayback,
+        isIos: isIosPlayback,
+      ),
+      bufferMode: settings.playerBufferMode.value,
+      phase: phase,
+      networkClass: networkClass ?? currentNetworkClass,
+      isHls: isHls,
+      bufferSizeMb: settings.playerBufferSize.value,
+    );
+  }
+
+  String playbackBufferWait({
+    bool adaptive = false,
+    PlayerBufferPhase? phase,
+  }) =>
+      buildPlayerProfile(
+        phase: phase ??
+            (adaptive ? PlayerBufferPhase.adaptive : PlayerBufferPhase.startup),
+      ).cachePauseWait;
+
+  ({int width, int height}) _safeSourceVideoDimensions() {
+    try {
+      return (
+        width: player.state.width ?? 0,
+        height: player.state.height ?? 0,
+      );
+    } catch (_) {
+      return (width: 0, height: 0);
+    }
+  }
 
   Future<void> _applyWindowsSuperResolution(
     NativePlayer pp, {
     Future<String?>? shaderPath,
+    bool force = false,
   }) async {
     if (!isWindowsPlayback || isPlayerClosing) return;
-    final enabled = AppSettingsController.instance.windowsSuperResolution.value;
-    if (!enabled) {
-      await pp.setProperty('glsl-shaders', '');
+    final src = _safeSourceVideoDimensions();
+    final out = _appliedWindowsOutputSize;
+    final decision = WindowsVideoQuality.decideVideoProfile(
+      sourceWidth: src.width,
+      sourceHeight: src.height,
+      outputWidth: out?.width ?? 0,
+      outputHeight: out?.height ?? 0,
+      superResolutionPreference:
+          AppSettingsController.instance.windowsSuperResolution.value,
+      dropDegraded: _windowsQualityDegraded,
+    );
+    if (!force && decision == _appliedWindowsProfileDecision) return;
+    await WindowsVideoQuality.applyProfileDecision(
+      pp,
+      decision,
+      shaderPath: shaderPath ??
+          (decision.enableSuperResolution
+              ? WindowsShaderAssets.resolveFsrcnnxPath()
+              : null),
+      isCancelled: () =>
+          isPlayerClosing ||
+          (decision.enableSuperResolution &&
+              (!AppSettingsController.instance.windowsSuperResolution.value ||
+                  _windowsQualityDegraded)),
+    );
+    if (!isPlayerClosing) {
+      _appliedWindowsProfileDecision = decision;
+    }
+  }
+
+  void _reapplyWindowsVideoProfile() {
+    if (!isWindowsPlayback || isPlayerClosing || !hasInitializedPlayer) return;
+    final platform = tryNativePlatform();
+    if (platform == null) return;
+    unawaited(_applyWindowsSuperResolution(platform).catchError((Object _) {}));
+  }
+
+  void triggerWindowsDropDegradation() {
+    if (!isWindowsPlayback ||
+        isPlayerClosing ||
+        _windowsQualityDegraded ||
+        _windowsQualityDegradeLocked ||
+        !hasInitializedPlayer ||
+        tryNativePlatform() == null) {
       return;
     }
-    final path = await (shaderPath ?? WindowsShaderAssets.resolveFsrcnnxPath());
-    if (path != null && path.isNotEmpty && !isPlayerClosing &&
-        AppSettingsController.instance.windowsSuperResolution.value) {
-      await pp.setProperty('glsl-shaders', path);
+    _windowsQualityDegraded = true;
+    _windowsQualityDegradeCount += 1;
+    _windowsQualityRetryTimer?.cancel();
+    _windowsQualityRetryTimer = null;
+    _reapplyWindowsVideoProfile();
+    if (_windowsQualityDegradeCount >= 2) {
+      _windowsQualityDegradeLocked = true;
+      return;
     }
+    _windowsQualityRetryTimer = Timer(const Duration(seconds: 30), () {
+      _windowsQualityRetryTimer = null;
+      if (isPlayerClosing || _windowsQualityDegradeLocked) return;
+      _windowsQualityDegraded = false;
+      _reapplyWindowsVideoProfile();
+    });
   }
 
-  Future<bool> _setInterpolationProperties(
-    NativePlayer pp, {
-    required bool enabled,
-    required bool wasEnabled,
-  }) async {
-    if (enabled) {
-      await pp.setProperty('video-sync', 'display-resample');
-      await pp.setProperty('interpolation', 'yes');
-      await pp.setProperty('tscale', 'oversample');
-      final hz = windowsDisplayHz;
-      if (hz > 0) {
-        await pp.setProperty('override-display-fps', hz.toStringAsFixed(3));
-      }
-      return true;
-    }
-    await pp.setProperty('interpolation', 'no');
-    await pp.setProperty('video-sync', 'audio');
-    if (wasEnabled) {
-      await pp.setProperty('override-display-fps', '0');
-    }
-    return false;
-  }
-
-  Future<void> _applyMobileDeband(NativePlayer pp) async {
-    if (!isMobilePlayback || isPlayerClosing) return;
-    await MobileVideoQuality.applyDeband(
-      pp,
-      enabled: AppSettingsController.instance.mobileDeband.value,
-      isAndroid: isAndroidPlayback,
-    );
-  }
-
-  Future<void> _applyMobileInterpolation(NativePlayer pp) async {
-    if (!isMobilePlayback || isPlayerClosing) return;
-    _mobileInterpolationWasEnabled = await _setInterpolationProperties(
-      pp,
-      enabled: AppSettingsController.instance.mobileInterpolation.value,
-      wasEnabled: _mobileInterpolationWasEnabled,
-    );
+  void resetWindowsDropDegradation() {
+    _windowsQualityRetryTimer?.cancel();
+    _windowsQualityRetryTimer = null;
+    _windowsQualityDegradeCount = 0;
+    _windowsQualityDegradeLocked = false;
+    if (!_windowsQualityDegraded) return;
+    _windowsQualityDegraded = false;
+    _reapplyWindowsVideoProfile();
   }
 
   void updateWindowsVideoViewport(Size size, double devicePixelRatio) {
-    if (!Platform.isWindows || isPlayerClosing) return;
+    if (!isWindowsPlayback || isPlayerClosing) return;
     if (!size.width.isFinite ||
         !size.height.isFinite ||
         !devicePixelRatio.isFinite ||
@@ -181,7 +311,7 @@ mixin PlayerMixin {
     bool reset = false,
     Duration delay = const Duration(milliseconds: 250),
   }) {
-    if (!Platform.isWindows || isPlayerClosing) return;
+    if (!isWindowsPlayback || isPlayerClosing) return;
     if (reset) {
       _appliedWindowsOutputSize = null;
     }
@@ -192,11 +322,13 @@ mixin PlayerMixin {
   void cancelWindowsVideoOutputSync() {
     _windowsOutputResizeTimer?.cancel();
     _windowsOutputResizeTimer = null;
+    _windowsQualityRetryTimer?.cancel();
+    _windowsQualityRetryTimer = null;
   }
 
   void _syncWindowsVideoOutputSize() {
     _windowsOutputResizeTimer = null;
-    if (!Platform.isWindows || isPlayerClosing) return;
+    if (!isWindowsPlayback || isPlayerClosing) return;
     final viewport = _windowsViewportSize;
     if (viewport == null) return;
     final srcW = player.state.width;
@@ -210,78 +342,80 @@ mixin PlayerMixin {
       sourceHeight: srcH,
       scaleMode: AppSettingsController.instance.scaleMode.value,
     );
-    if (target == null || target == _appliedWindowsOutputSize) return;
-    _appliedWindowsOutputSize = target;
-    unawaited(
-      videoController
-          .setSize(width: target.width, height: target.height)
-          .catchError((Object _) {}),
-    );
+    if (target != null && target != _appliedWindowsOutputSize) {
+      _appliedWindowsOutputSize = target;
+      unawaited(
+        videoController
+            .setSize(width: target.width, height: target.height)
+            .catchError((Object _) {}),
+      );
+    }
+    _reapplyWindowsVideoProfile();
   }
 
   Future<void> _configurePlayer() async {
     var pp = player.platform as NativePlayer;
     final settings = AppSettingsController.instance;
-    if (isWindowsPlayback) {
-      final shaderPath = settings.windowsSuperResolution.value
-          ? WindowsShaderAssets.resolveFsrcnnxPath().catchError((Object error) {
-              Log.d('超分资源预读失败：${error.runtimeType}');
-              return null;
-            })
-          : null;
-      await pp.setProperty('http-proxy', '');
-      await WindowsVideoQuality.applyBaseProperties(pp);
-      await _applyWindowsSuperResolution(pp, shaderPath: shaderPath);
-      await pp.setProperty('interpolation', 'no');
-      await pp.setProperty('video-sync', 'audio');
-      // 保留音频变速防变调，配合稳态画质参数。
-      await pp.setProperty('audio-pitch-correction', 'yes');
-      await pp.setProperty('audio-exclusive', 'no');
-    } else if (isMobilePlayback) {
-      await MobileVideoQuality.applyBaseProperties(
-        pp,
-        isAndroid: isAndroidPlayback,
-      );
-      await _applyMobileDeband(pp);
-      await _applyMobileInterpolation(pp);
-      await pp.setProperty('audio-pitch-correction', 'yes');
-    } else {
-      // Keep source timestamps/frame count; physical display Hz is managed separately.
-      await pp.setProperty('interpolation', 'no');
-      await pp.setProperty('video-sync', 'audio');
-      await pp.setProperty('audio-pitch-correction', 'yes');
-      await pp.setProperty('audio-resample-cutoff', '0.96');
+    final poolEntry = _ownedPoolEntry;
+    final alreadyConfigured = poolEntry?.configured ?? false;
+    if (!alreadyConfigured) {
+      if (isWindowsPlayback) {
+        final shaderPath = settings.windowsSuperResolution.value
+            ? WindowsShaderAssets.resolveFsrcnnxPath().catchError((Object error) {
+                Log.d('超分资源预读失败：${error.runtimeType}');
+                return null;
+              })
+            : null;
+        await pp.setProperty('http-proxy', '');
+        await WindowsVideoQuality.applyBaseProperties(pp);
+        await _applyWindowsSuperResolution(pp, shaderPath: shaderPath);
+        await pp.setProperty('interpolation', 'no');
+        await pp.setProperty('video-sync', 'audio');
+        // 保留音频变速防变调，配合稳态画质参数。
+        await pp.setProperty('audio-pitch-correction', 'yes');
+        await WindowsVideoQuality.applyAudioCoexistence(
+          pp,
+          enabled: settings.windowsAudioCoexistence.value,
+        );
+        if (!settings.customPlayerOutput.value &&
+            settings.windowsAudioOutput.value == 'openal') {
+          await pp.setProperty('ao', 'openal');
+        }
+      } else if (isMobilePlayback) {
+        if (isAndroidPlayback) await pp.setProperty('http-proxy', '');
+        await MobileVideoQuality.applyBaseProperties(
+          pp,
+          isAndroid: isAndroidPlayback,
+        );
+        await pp.setProperty('interpolation', 'no');
+        await pp.setProperty('video-sync', 'audio');
+        await pp.setProperty('audio-pitch-correction', 'yes');
+      } else {
+        // Keep source timestamps/frame count; physical display Hz is managed separately.
+        await pp.setProperty('interpolation', 'no');
+        await pp.setProperty('video-sync', 'audio');
+        await pp.setProperty('audio-pitch-correction', 'yes');
+        await pp.setProperty('audio-resample-cutoff', '0.96');
+      }
+      // 设置音频输出驱动
+      if (settings.customPlayerOutput.value) {
+        if (player.platform is NativePlayer) {
+          await (player.platform as dynamic).setProperty(
+            'ao',
+            settings.outputPolicy
+                .audioOutput(settings.audioOutputDriver.value),
+          );
+        }
+      }
     }
     // 直播使用有上限的内存缓存。cache-secs 是预读上限，不是起播等待时间。
-    final bufferMode = settings.playerBufferMode.value;
-    final cacheSecs = switch (bufferMode) {
-      1 => '30',
-      2 => '10',
-      _ => isWindowsPlayback
-          ? '30'
-          : (isAndroidPlayback ? '15' : '20'),
-    };
-    await pp.setProperty('cache-on-disk', 'no');
-    await pp.setProperty('cache-secs', cacheSecs);
-    await pp.setProperty(
-      'demuxer-max-back-bytes',
-      isWindowsPlayback
-          ? '16777216'
-          : (isAndroidPlayback ? '4194304' : '8388608'),
-    );
-    await pp.setProperty('cache-pause', 'yes');
-    // Desktop live-edge streams may deliver in real time: requiring two seconds
-    // here can delay startup while leaving the first decoded image frozen.
-    // Keep initial buffering enabled, but use a bounded half-second desktop gate.
-    await pp.setProperty('cache-pause-wait', playbackBufferWait());
-    // 起播先积累少量数据，避免刚出画面就因缓存耗尽而停顿。
-    await pp.setProperty('cache-pause-initial', 'yes');
-    await pp.setProperty('network-timeout', '10');
-    // 底层 FFmpeg 网络抖动自动无感续传，减少瞬断直接触发黑屏重开流。
-    await pp.setProperty(
-      'stream-lavf-o',
-      'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2',
-    );
+    final profile = buildPlayerProfile(phase: PlayerBufferPhase.startup);
+    for (final entry in profile.toMpvProperties().entries) {
+      await pp.setProperty(entry.key, entry.value);
+    }
+    if (poolEntry != null) {
+      poolEntry.configured = true;
+    }
     playbackDiagnostics ??= PlaybackDiagnostics(
       read: (key) => pp.getProperty(key, waitForInitialization: false),
       readPassiveCacheSeconds: () {
@@ -291,25 +425,10 @@ mixin PlayerMixin {
       },
       passiveOnlyByDefault:
           isAndroidPlayback && !settings.preferNativeFrameRate.value,
+      passiveDropProbeInterval:
+          isAndroidPlayback ? const Duration(seconds: 5) : null,
       onSample: playbackSample,
     );
-    // 设置音频输出驱动
-    if (settings.customPlayerOutput.value) {
-      if (player.platform is NativePlayer) {
-        await (player.platform as dynamic).setProperty(
-          'ao',
-          settings.outputPolicy
-              .audioOutput(settings.audioOutputDriver.value),
-        );
-      }
-    }
-  }
-
-  Future<void> configurePlaybackProxy(String url) async {
-    if (!Platform.isAndroid) return;
-    final proxy = SystemProxyService.instance.playbackProxy(url) ?? '';
-    // Native mpv is outside dart:io and must receive the same per-host routing.
-    await (player.platform as NativePlayer).setProperty('http-proxy', proxy);
   }
 
   Future<void> setVideoTrackEnabled(bool enabled) async {
@@ -323,17 +442,38 @@ mixin PlayerMixin {
     }
   }
 
+  /// 根据播放、听播与前后台状态统一持有/释放屏幕常亮锁，避免后台或暂停状态空耗电量。
+  Future<void> syncWakelock() async {
+    final shouldHold = !isPlayerClosing &&
+        !isBackgroundForWakelock &&
+        !isAudioOnlyForWakelock &&
+        player.state.playing;
+    if (_wakelockHeld == shouldHold) return;
+    _wakelockHeld = shouldHold;
+    try {
+      if (shouldHold) {
+        await WakelockPlus.enable();
+      } else {
+        await WakelockPlus.disable();
+      }
+    } catch (_) {}
+  }
+
   /// 视频控制器
-  late final videoController = VideoController(
-    player,
-    configuration: AppSettingsController.instance.outputPolicy.videoConfiguration(
-      custom: AppSettingsController.instance.customPlayerOutput.value,
-      compatibility: AppSettingsController.instance.playerCompatMode.value,
-      hardwareDecode: AppSettingsController.instance.hardwareDecode.value,
-      videoOutput: AppSettingsController.instance.videoOutputDriver.value,
-      hardwareDecoder: AppSettingsController.instance.videoHardwareDecoder.value,
-    ),
-  );
+  VideoController get videoController {
+    final owned = _ownedPoolEntry;
+    if (owned != null) return owned.videoController;
+    return _fallbackVideoController ??= VideoController(
+      player,
+      configuration: AppSettingsController.instance.outputPolicy.videoConfiguration(
+        custom: AppSettingsController.instance.customPlayerOutput.value,
+        compatibility: AppSettingsController.instance.playerCompatMode.value,
+        hardwareDecode: AppSettingsController.instance.hardwareDecode.value,
+        videoOutput: AppSettingsController.instance.videoOutputDriver.value,
+        hardwareDecoder: AppSettingsController.instance.videoHardwareDecoder.value,
+      ),
+    );
+  }
 }
 
 mixin PlayerStateMixin on PlayerMixin {
@@ -345,6 +485,9 @@ mixin PlayerStateMixin on PlayerMixin {
 
   /// 是否处于纯音频听播模式
   RxBool audioOnlyMode = false.obs;
+
+  @override
+  bool get isAudioOnlyForWakelock => audioOnlyMode.value;
 
   /// 是否显示弹幕
   RxBool showDanmakuState = false.obs;
@@ -381,6 +524,48 @@ mixin PlayerStateMixin on PlayerMixin {
   /// 手势Tip文本
   RxString gestureTipText = "".obs;
 
+  /// 手势Tip进度条（0.0~1.0）；null 表示纯图标/文字提示
+  final RxnDouble gestureTipProgress = RxnDouble();
+
+  /// 手势Tip图标
+  final Rxn<IconData> gestureTipIcon = Rxn<IconData>();
+
+  /// 竖屏长按 2.0x 追帧加速激活状态
+  final RxBool longPressBoostActive = false.obs;
+
+  /// 竖屏全屏左下角半透明悬浮聊天开关
+  final RxBool verticalFullscreenChatVisible = true.obs;
+
+  void onLongPressBoostStopped() {}
+
+  void triggerMobileHaptic({bool light = true}) {
+    if (kIsWeb || (!isAndroidPlayback && !isIosPlayback)) return;
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    if (light) {
+      HapticFeedback.lightImpact();
+    } else {
+      HapticFeedback.mediumImpact();
+    }
+  }
+
+  void showTimedGestureTip(
+    String text, {
+    IconData? icon,
+    double? progress,
+    Duration duration = const Duration(milliseconds: 1100),
+  }) {
+    hideSeekTipTimer?.cancel();
+    gestureTipIcon.value = icon;
+    gestureTipProgress.value = progress;
+    gestureTipText.value = text;
+    showGestureTip.value = true;
+    hideSeekTipTimer = Timer(duration, () {
+      showGestureTip.value = false;
+      gestureTipProgress.value = null;
+      gestureTipIcon.value = null;
+    });
+  }
+
   /// 显示提示底部Tip
   RxBool showBottomTip = false.obs;
 
@@ -400,6 +585,12 @@ mixin PlayerStateMixin on PlayerMixin {
   /// 起播阶段的缓冲属于正常等待，不该提示“缓冲中”。
   var hasPlayed = false.obs;
 
+  /// 视频首帧已渲染（或复用播放器恢复出画），用于淡出房间封面占位（`P2-2`）。
+  final RxBool firstFrameRendered = false.obs;
+
+  /// 抖音影子换线 150ms 平滑过渡标记（`P1-2`）。
+  final RxBool routeSwitchFading = false.obs;
+
   Widget? danmakuView;
 
   var showQualites = false.obs;
@@ -418,6 +609,13 @@ mixin PlayerStateMixin on PlayerMixin {
     } else {
       showControlsState.value = true;
     }
+    triggerMobileHaptic();
+    showTimedGestureTip(
+      lockControlsState.value ? '已锁定画面' : '已解锁画面',
+      icon: lockControlsState.value
+          ? Icons.lock_outline_rounded
+          : Icons.lock_open_rounded,
+    );
   }
 
   /// 显示控制器
@@ -537,6 +735,7 @@ mixin PlayerDanmakuMixin on PlayerStateMixin {
       danmakuController?.clear();
     }
     await setVideoTrackEnabled(!enabled);
+    unawaited(syncWakelock());
   }
 
   Future<void> toggleAudioOnlyMode() => setAudioOnlyMode(!audioOnlyMode.value);
@@ -562,6 +761,8 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
 
   final pip = Floating();
   StreamSubscription<bool>? _pipSubscription;
+  StreamSubscription<dynamic>? _orientationSubscription;
+  Worker? _autoRotateWorker;
   bool _enteringPip = false;
   bool _insidePip = false;
   bool get isInsidePip => _insidePip;
@@ -573,6 +774,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     if (Platform.isAndroid || Platform.isIOS) {
       VolumeController.instance.showSystemUI = false;
     }
+    initAutoRotateListener();
 
     // 屏幕常亮
     //WakelockPlus.enable();
@@ -586,8 +788,58 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     }
   }
 
+  void initAutoRotateListener() {
+    if (!Platform.isAndroid || Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+    if (!Get.isRegistered<AppSettingsController>()) return;
+    _autoRotateWorker?.dispose();
+    _autoRotateWorker = ever<bool>(
+      AppSettingsController.instance.autoRotateFullScreen,
+      (_) => _syncAutoRotateSubscription(),
+    );
+    _syncAutoRotateSubscription();
+  }
+
+  void _syncAutoRotateSubscription() {
+    unawaited(_orientationSubscription?.cancel());
+    _orientationSubscription = null;
+    if (_playerClosing || !Get.isRegistered<AppSettingsController>()) return;
+    if (!AppSettingsController.instance.autoRotateFullScreen.value) return;
+    _orientationSubscription = const EventChannel('simple_live/orientation')
+        .receiveBroadcastStream()
+        .listen((event) {
+      if (_playerClosing ||
+          _changingFullScreen ||
+          isBackgroundForWakelock ||
+          isInsidePip ||
+          lockControlsState.value ||
+          isVertical.value) {
+        return;
+      }
+      final orientation = event?.toString() ?? '';
+      if (orientation == 'landscapeLeft' || orientation == 'landscapeRight') {
+        if (!fullScreenState.value) {
+          unawaited(enterFullScreen());
+        }
+      } else if (orientation == 'portrait') {
+        if (fullScreenState.value) {
+          unawaited(exitFull());
+        }
+      }
+    }, onError: (Object _) {});
+  }
+
+  void disposeAutoRotateListener() {
+    _autoRotateWorker?.dispose();
+    _autoRotateWorker = null;
+    unawaited(_orientationSubscription?.cancel());
+    _orientationSubscription = null;
+  }
+
   /// 释放一些系统状态
   Future resetSystem() async {
+    disposeAutoRotateListener();
     await _pipSubscription?.cancel();
     _pipSubscription = null;
     await SystemChrome.setEnabledSystemUIMode(
@@ -605,7 +857,10 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       }
     }
 
-    await WakelockPlus.disable();
+    _wakelockHeld = false;
+    try {
+      await WakelockPlus.disable();
+    } catch (_) {}
   }
 
   /// 进入全屏
@@ -642,6 +897,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
         return;
       }
       fullScreenState.value = true;
+      triggerMobileHaptic();
     } finally {
       _changingFullScreen = false;
     }
@@ -673,6 +929,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       }
       fullScreenState.value = false;
       lockControlsState.value = false;
+      triggerMobileHaptic();
     } finally {
       _changingFullScreen = false;
     }
@@ -690,17 +947,17 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     }
     _changingFullScreen = true;
     try {
-      final current = await windowManager.isFullScreen();
+      final current = await DesktopWindowMode.isFullScreen();
       if (_playerClosing && requested != false) return;
       final target = requested ?? !current;
       if (!target) closeFollowDrawer();
       // 在 resize 前准备布局；即使内部状态过期，也按实际窗口决定方向。
       fullScreenState.value = target;
-      if (current != target) await windowManager.setFullScreen(target);
-      if (_playerClosing && target) await windowManager.setFullScreen(false);
+      if (current != target) await DesktopWindowMode.setFullScreen(target);
+      if (_playerClosing && target) await DesktopWindowMode.setFullScreen(false);
     } finally {
       try {
-        fullScreenState.value = await windowManager.isFullScreen();
+        fullScreenState.value = await DesktopWindowMode.isFullScreen();
         if (!fullScreenState.value) lockControlsState.value = false;
       } finally {
         _changingFullScreen = false;
@@ -750,7 +1007,11 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
         _lastWindowSize = await windowManager.getSize();
         _lastWindowPosition = await windowManager.getPosition();
 
-        await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
+        if (Platform.isWindows) {
+          await DesktopWindowMode.setCompact(true);
+        } else {
+          await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
+        }
         // 获取视频窗口大小
         var width = player.state.width ?? 16;
         var height = player.state.height ?? 9;
@@ -781,7 +1042,9 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
         !_changingFullScreen) {
       _changingFullScreen = true;
       try {
-        await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+        if (!Platform.isWindows) {
+          await windowManager.setTitleBarStyle(TitleBarStyle.normal);
+        }
         if (_lastWindowSize != null) {
           await windowManager.setSize(_lastWindowSize!);
         }
@@ -789,6 +1052,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
           await windowManager.setPosition(_lastWindowPosition!);
         }
         await windowManager.setAlwaysOnTop(false);
+        if (Platform.isWindows) await DesktopWindowMode.setCompact(false);
         smallWindowState.value = false;
         fullScreenState.value = false;
         lockControlsState.value = false;
@@ -950,6 +1214,12 @@ mixin PlayerGestureControlMixin
       hideControls();
     } else {
       showControls();
+      if (lockControlsState.value && fullScreenState.value) {
+        showTimedGestureTip(
+          '画面已锁定，点击锁图标解锁',
+          icon: Icons.lock_outline_rounded,
+        );
+      }
     }
   }
 
@@ -967,7 +1237,7 @@ mixin PlayerGestureControlMixin
   }
 
   void onHover(PointerHoverEvent event, BuildContext context) {
-    final screenHeight = MediaQuery.of(context).size.height;
+    final screenHeight = MediaQuery.sizeOf(context).height;
     final targetPosition = screenHeight * 0.25; // 计算屏幕顶部25%的位置
     if (event.position.dy <= targetPosition ||
         event.position.dy >= targetPosition * 3) {
@@ -1000,6 +1270,136 @@ mixin PlayerGestureControlMixin
   var verStartPosition = 0.0;
 
   DelayedThrottle? throttle;
+  bool _scaleGestureActive = false;
+  bool _pinchHandled = false;
+  Offset _scaleStartFocal = Offset.zero;
+  String _scaleModeKind = '';
+
+  /// 移动端单指滑动调节亮度/音量与双指捏合切换适应/铺满（统一使用 Scale 手势器）
+  Future<void> onMobileScaleStart(ScaleStartDetails details) async {
+    if (lockControlsState.value && fullScreenState.value) {
+      return;
+    }
+    _scaleGestureActive = true;
+    _pinchHandled = false;
+    _scaleStartFocal = details.focalPoint;
+    _scaleModeKind = details.pointerCount >= 2 ? 'pinch' : '';
+    if (details.pointerCount >= 2) {
+      return;
+    }
+    final dy = details.focalPoint.dy;
+    if (dy < Get.height * 0.15 || dy > Get.height * 0.85) {
+      _scaleGestureActive = false;
+      return;
+    }
+    verStartPosition = dy;
+    leftVerticalDrag = details.focalPoint.dx < Get.width / 2;
+    throttle = DelayedThrottle(120);
+    verticalDragging = true;
+    if (Platform.isAndroid || Platform.isIOS) {
+      try {
+        _currentVolume = await VolumeController.instance.getVolume();
+      } catch (_) {}
+      try {
+        _currentBrightness = await ScreenBrightness.instance.application;
+      } catch (_) {}
+    }
+  }
+
+  void onMobileScaleUpdate(ScaleUpdateDetails details) {
+    if (lockControlsState.value && fullScreenState.value) {
+      return;
+    }
+    if (!_scaleGestureActive) return;
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+
+    if (details.pointerCount >= 2 || _scaleModeKind == 'pinch') {
+      _scaleModeKind = 'pinch';
+      if (!_pinchHandled) {
+        if (details.scale >= 1.18) {
+          _pinchHandled = true;
+          AppSettingsController.instance.setScaleMode(2);
+          updateScaleMode();
+          triggerMobileHaptic();
+          showTimedGestureTip('画面：铺满', icon: Icons.fit_screen_rounded);
+        } else if (details.scale <= 0.84) {
+          _pinchHandled = true;
+          AppSettingsController.instance.setScaleMode(0);
+          updateScaleMode();
+          triggerMobileHaptic();
+          showTimedGestureTip(
+            '画面：适应',
+            icon: Icons.fullscreen_exit_rounded,
+          );
+        }
+      }
+      return;
+    }
+
+    if (!verticalDragging) return;
+    if (_scaleModeKind.isEmpty) {
+      final dx = (details.focalPoint.dx - _scaleStartFocal.dx).abs();
+      final dy = (details.focalPoint.dy - _scaleStartFocal.dy).abs();
+      if (dy < 8 || dy <= dx) return;
+      _scaleModeKind = 'vertical';
+    }
+    if (_scaleModeKind != 'vertical') return;
+    hideSeekTipTimer?.cancel();
+    showGestureTip.value = true;
+    if (leftVerticalDrag) {
+      setGestureBrightness(details.focalPoint.dy);
+    } else {
+      setGestureVolume(details.focalPoint.dy);
+    }
+  }
+
+  void onMobileScaleEnd(ScaleEndDetails details) {
+    final wasVertical = _scaleModeKind == 'vertical';
+    _scaleGestureActive = false;
+    _pinchHandled = false;
+    _scaleModeKind = '';
+    throttle = null;
+    verticalDragging = false;
+    leftVerticalDrag = false;
+    lastVolume = -1;
+    if (wasVertical || gestureTipProgress.value != null) {
+      showGestureTip.value = false;
+      gestureTipProgress.value = null;
+      gestureTipIcon.value = null;
+    }
+  }
+
+  void onMobileLongPressStart(LongPressStartDetails details) {
+    if (lockControlsState.value || audioOnlyMode.value || isPlayerClosing) {
+      return;
+    }
+    longPressBoostActive.value = true;
+    triggerMobileHaptic();
+    hideSeekTipTimer?.cancel();
+    gestureTipIcon.value = Icons.fast_forward_rounded;
+    gestureTipProgress.value = null;
+    gestureTipText.value = '2.0x 追帧加速中';
+    showGestureTip.value = true;
+    try {
+      unawaited(player.setRate(2.0).catchError((Object _) {}));
+    } catch (_) {}
+  }
+
+  void onMobileLongPressEnd(LongPressEndDetails details) {
+    stopMobileLongPressBoost();
+  }
+
+  void stopMobileLongPressBoost() {
+    if (!longPressBoostActive.value) return;
+    longPressBoostActive.value = false;
+    showGestureTip.value = false;
+    gestureTipProgress.value = null;
+    gestureTipIcon.value = null;
+    try {
+      unawaited(player.setRate(1.0).catchError((Object _) {}));
+    } catch (_) {}
+    onLongPressBoostStopped();
+  }
 
   /// 竖向手势开始
   void onVerticalDragStart(DragStartDetails details) async {
@@ -1076,6 +1476,9 @@ mixin PlayerGestureControlMixin
     }
     lastVolume = volume;
     // update UI outside throttle to make it more fluent
+    gestureTipIcon.value =
+        volume == 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded;
+    gestureTipProgress.value = volume / 100.0;
     gestureTipText.value = "音量 $volume%";
     throttle?.invoke(() async => await _realSetVolume(volume));
   }
@@ -1091,29 +1494,13 @@ mixin PlayerGestureControlMixin
   }
 
   void setGestureBrightness(double dy) {
-    double value = 0.0;
-    if (dy > verStartPosition) {
-      value = ((dy - verStartPosition) / (Get.height * 0.5));
-
-      var seek = _currentBrightness - value;
-      if (seek < 0) {
-        seek = 0;
-      }
-      ScreenBrightness.instance.setApplicationScreenBrightness(seek);
-
-      gestureTipText.value = "亮度 ${(seek * 100).toInt()}%";
-      Log.logPrint(value);
-    } else {
-      value = ((dy - verStartPosition) / (Get.height * 0.5));
-      var seek = value.abs() + _currentBrightness;
-      if (seek > 1) {
-        seek = 1;
-      }
-
-      ScreenBrightness.instance.setApplicationScreenBrightness(seek);
-      gestureTipText.value = "亮度 ${(seek * 100).toInt()}%";
-      Log.logPrint(value);
-    }
+    final value = (dy - verStartPosition) / (Get.height * 0.5);
+    final seek = (_currentBrightness - value).clamp(0.0, 1.0).toDouble();
+    ScreenBrightness.instance.setApplicationScreenBrightness(seek);
+    gestureTipIcon.value = Icons.brightness_6_rounded;
+    gestureTipProgress.value = seek;
+    gestureTipText.value = "亮度 ${(seek * 100).toInt()}%";
+    Log.logPrint(value);
   }
 
   /// 竖向手势完成
@@ -1125,6 +1512,8 @@ mixin PlayerGestureControlMixin
     verticalDragging = false;
     leftVerticalDrag = false;
     showGestureTip.value = false;
+    gestureTipProgress.value = null;
+    gestureTipIcon.value = null;
   }
 }
 
@@ -1157,9 +1546,7 @@ class PlayerController extends BaseController
   NativeRefreshController? _nativeRefresh;
   StreamSubscription<Tracks>? _sourceTracks;
   Worker? _superResWorker;
-  Worker? _mobileDebandWorker;
-  Worker? _mobileInterpolationWorker;
-  Worker? _displayHzWorker;
+  Worker? _audioCoexistenceWorker;
 
   double get nativeDisplayHz => _nativeRefresh?.displayHz.value ?? 0;
 
@@ -1170,19 +1557,6 @@ class PlayerController extends BaseController
     if (_nativeRefresh != null || _playerClosing) return;
     final refresh = _nativeRefresh = NativeRefreshController();
     refresh.start();
-    if (isMobilePlayback) {
-      _displayHzWorker = ever<double>(refresh.displayHz, (_) {
-        if (_playerClosing ||
-            !hasInitializedPlayer ||
-            player.platform is! NativePlayer) {
-          return;
-        }
-        final pp = player.platform as NativePlayer;
-        if (AppSettingsController.instance.mobileInterpolation.value) {
-          unawaited(_applyMobileInterpolation(pp).catchError((Object _) {}));
-        }
-      });
-    }
     _sourceTracks = player.stream.tracks.listen((tracks) {
       final selected = player.state.track.video.id;
       final videos = tracks.video.where((v) => v.fps != null && v.fps! > 0).toList();
@@ -1210,31 +1584,23 @@ class PlayerController extends BaseController
             })());
           }
         });
-      } else if (isMobilePlayback) {
-        _mobileDebandWorker = ever<bool>(settings.mobileDeband, (_) {
-          if (!_playerClosing &&
-              hasInitializedPlayer &&
-              player.platform is NativePlayer) {
-            unawaited((() async {
-              try {
-                await _applyMobileDeband(player.platform as NativePlayer);
-              } catch (_) {}
-            })());
-          }
-        });
-        _mobileInterpolationWorker =
-            ever<bool>(settings.mobileInterpolation, (_) {
-          if (!_playerClosing &&
-              hasInitializedPlayer &&
-              player.platform is NativePlayer) {
-            unawaited((() async {
-              try {
-                await _applyMobileInterpolation(
-                    player.platform as NativePlayer);
-              } catch (_) {}
-            })());
-          }
-        });
+        _audioCoexistenceWorker = ever<bool>(
+          settings.windowsAudioCoexistence,
+          (_) {
+            if (!_playerClosing &&
+                hasInitializedPlayer &&
+                player.platform is NativePlayer) {
+              unawaited((() async {
+                try {
+                  await WindowsVideoQuality.applyAudioCoexistence(
+                    player.platform as NativePlayer,
+                    enabled: settings.windowsAudioCoexistence.value,
+                  );
+                } catch (_) {}
+              })());
+            }
+          },
+        );
       }
     }
     _bufferingSubscription = player.stream.buffering.listen(mediaBuffering);
@@ -1251,8 +1617,8 @@ class PlayerController extends BaseController
 
     _playingSubscription = player.stream.playing.listen((event) {
       playbackDiagnostics?.setPlaying(event);
+      unawaited(syncWakelock());
       if (event) {
-        WakelockPlus.enable();
         Log.d("Playing");
       }
     });
@@ -1302,12 +1668,8 @@ class PlayerController extends BaseController
     _sourceTracks?.cancel();
     _superResWorker?.dispose();
     _superResWorker = null;
-    _mobileDebandWorker?.dispose();
-    _mobileDebandWorker = null;
-    _mobileInterpolationWorker?.dispose();
-    _mobileInterpolationWorker = null;
-    _displayHzWorker?.dispose();
-    _displayHzWorker = null;
+    _audioCoexistenceWorker?.dispose();
+    _audioCoexistenceWorker = null;
     cancelWindowsVideoOutputSync();
     final refresh = _nativeRefresh;
     _nativeRefresh = null;
@@ -1320,16 +1682,17 @@ class PlayerController extends BaseController
     _heightSubscription?.cancel();
     _logSubscription?.cancel();
     _pipSubscription?.cancel();
+    disposeAutoRotateListener();
     _playingSubscription?.cancel();
     _positionSubscription?.cancel();
   }
 
   void mediaEnd() {
-    WakelockPlus.disable();
+    unawaited(syncWakelock());
   }
 
   void mediaError(String error) {
-    WakelockPlus.disable();
+    unawaited(syncWakelock());
   }
 
   void mediaBuffering(bool buffering) {}
@@ -1350,15 +1713,30 @@ class PlayerController extends BaseController
             subtitle: Text(startupTiming.value.isEmpty
                 ? '等待播放进度，非首帧渲染计时' : startupTiming.value),
           )),
+          Obx(() {
+            StartupTraceRecorder.instance.revision.value;
+            final recorder = StartupTraceRecorder.instance;
+            final latest = recorder.latest;
+            return ListTile(
+              title: Text('启动诊断 Trace（已记录 ${recorder.records.length}/20）'),
+              subtitle: Text(
+                latest == null ? '暂无记录' : latest.formatSummary(),
+              ),
+              trailing: TextButton(
+                onPressed: () {
+                  Utils.copyToClipboard(recorder.exportJson());
+                  SmartDialog.showToast('已复制启动诊断 JSON');
+                },
+                child: const Text('复制 JSON'),
+              ),
+            );
+          }),
           if (refresh != null) Obx(() {
-            final settings = AppSettingsController.instance;
-            final interpOn =
-                isMobilePlayback && settings.mobileInterpolation.value;
             return ListTile(
               title: const Text('原生帧率 / 屏幕刷新率'),
               subtitle: Text('直播源 ${refresh.sourceFps.value > 0 ? '${refresh.sourceFps.value.toStringAsFixed(2)} fps' : '读取中'} · '
                   '屏幕 ${refresh.displayHz.value > 0 ? '${refresh.displayHz.value.toStringAsFixed(2)} Hz' : '系统管理'} · '
-                  '${interpOn ? '插帧开启（时间域平滑）' : '插帧关闭'}'),
+                  '插帧关闭'),
             );
           }),
           if (playbackDiagnostics != null) Obx(() {
@@ -1436,7 +1814,7 @@ class PlayerController extends BaseController
             onTap: () {
               Clipboard.setData(
                 ClipboardData(
-                  text: "VideoTrack\n${player.state.track.audio}",
+                  text: "VideoTrack\n${player.state.track.video}",
                 ),
               );
             },
@@ -1472,12 +1850,18 @@ class PlayerController extends BaseController
   void onClose() async {
     Log.w("播放器关闭");
     closeFollowDrawer();
+    stopMobileLongPressBoost();
     _playerClosing = true;
     hideControlsTimer?.cancel();
     hidevolumeTimer?.cancel();
     hideSeekTipTimer?.cancel();
     // 先解绑事件，避免等待窗口/系统恢复时迟到的错误触发恢复或唤醒锁。
     disposeStream();
+    if (hasInitializedPlayer) {
+      try {
+        unawaited(player.stop().catchError((Object _) {}));
+      } catch (_) {}
+    }
     try {
       if (smallWindowState.value) {
         await exitSmallWindow();
@@ -1488,9 +1872,18 @@ class PlayerController extends BaseController
       disposeDanmakuController();
       await resetSystem();
     } finally {
-      // 窗口或系统插件恢复失败，也必须释放原生解码和输出资源。
+      // 窗口或系统插件恢复失败，也必须释放或归还原生解码与输出资源。
       try {
-        await player.dispose();
+        final poolEntry = _ownedPoolEntry;
+        _ownedPoolEntry = null;
+        if (poolEntry != null) {
+          await PlayerPool.instance.release(
+            poolEntry,
+            allowPool: _usePlayerPool,
+          );
+        } else {
+          await player.dispose();
+        }
       } finally {
         super.onClose();
       }

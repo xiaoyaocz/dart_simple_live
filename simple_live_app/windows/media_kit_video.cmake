@@ -166,8 +166,8 @@ function(simplelive_patch_media_kit_video)
   file(READ "${source_dir}/angle_surface_manager.h" angle_header)
   _simplelive_replace(angle_header
     "#include <cstdint>"
-    "#include <cstdint>\n#include <mutex>"
-    "angle_surface_manager.h (include mutex)")
+    "#include <atomic>\n#include <cstdint>\n#include <mutex>"
+    "angle_surface_manager.h (include atomic & mutex)")
   _simplelive_replace(angle_header
     "  const HANDLE handle() const { return handle_; }"
     "  const HANDLE handle() const { return handle_; }\n  bool is_d3d11() const { return is_d3d11_; }"
@@ -178,7 +178,7 @@ function(simplelive_patch_media_kit_video)
     "angle_surface_manager.h (Read)")
   _simplelive_replace(angle_header
     "  // Sync |Draw| & |Read| calls.\n  HANDLE mutex_ = nullptr;"
-    "  // Sync |Draw| & |Read| calls.\n  std::mutex mutex_;\n  bool frame_pending_ = true;\n  bool is_d3d11_ = false;\n  GLuint gl_texture_ = 0;"
+    "  // Sync |Draw| & |Read| calls.\n  std::mutex mutex_;\n  std::atomic<bool> frame_pending_{false};\n  std::atomic<bool> has_frame_{false};\n  bool is_d3d11_ = false;\n  GLuint gl_texture_ = 0;"
     "angle_surface_manager.h (fields)")
   _simplelive_replace(angle_header
     "  static constexpr EGLint kEGLContextAttributes[] = {\n      EGL_CONTEXT_CLIENT_VERSION,\n      2,\n      EGL_NONE,\n  };"
@@ -197,11 +197,11 @@ function(simplelive_patch_media_kit_video)
     "angle_surface_manager.cc (SetSize lock)")
   _simplelive_replace(angle_source
     "void ANGLESurfaceManager::Draw(std::function<void()> callback) {\n  ::WaitForSingleObject(mutex_, INFINITE);\n  MakeCurrent(true);\n  callback();\n  SwapBuffers();\n  MakeCurrent(false);\n  ::ReleaseMutex(mutex_);\n}"
-    "void ANGLESurfaceManager::Draw(std::function<void()> callback) {\n  const std::lock_guard<std::mutex> lock(mutex_);\n  MakeCurrent(true);\n  callback();\n  SwapBuffers();\n  MakeCurrent(false);\n  frame_pending_ = true;\n}"
+    "void ANGLESurfaceManager::Draw(std::function<void()> callback) {\n  const std::lock_guard<std::mutex> lock(mutex_);\n  MakeCurrent(true);\n  callback();\n  SwapBuffers();\n  MakeCurrent(false);\n  frame_pending_.store(true, std::memory_order_release);\n}"
     "angle_surface_manager.cc (Draw)")
   _simplelive_replace(angle_source
     "void ANGLESurfaceManager::Read() {\n  ::WaitForSingleObject(mutex_, INFINITE);\n  if (d3d_11_device_context_ != nullptr) {\n    d3d_11_device_context_->CopyResource(d3d_11_texture_2D_.Get(),\n                                         internal_d3d_11_texture_2D_.Get());\n    d3d_11_device_context_->Flush();\n  }\n  ::ReleaseMutex(mutex_);\n}"
-    "bool ANGLESurfaceManager::Read() {\n  const std::lock_guard<std::mutex> lock(mutex_);\n  if (frame_pending_ && d3d_11_device_context_ && d3d_11_texture_2D_ &&\n      internal_d3d_11_texture_2D_) {\n    d3d_11_device_context_->CopyResource(d3d_11_texture_2D_.Get(),\n                                         internal_d3d_11_texture_2D_.Get());\n    d3d_11_device_context_->Flush();\n    frame_pending_ = false;\n    return true;\n  }\n  return false;\n}"
+    "bool ANGLESurfaceManager::Read() {\n  if (!frame_pending_.load(std::memory_order_acquire)) {\n    return false;\n  }\n  std::unique_lock<std::mutex> lock(mutex_, std::defer_lock);\n  if (has_frame_.load(std::memory_order_acquire)) {\n    if (!lock.try_lock()) {\n      return false;\n    }\n  } else {\n    lock.lock();\n  }\n  if (frame_pending_.load(std::memory_order_acquire) &&\n      d3d_11_device_context_ && d3d_11_texture_2D_ &&\n      internal_d3d_11_texture_2D_) {\n    d3d_11_device_context_->CopyResource(d3d_11_texture_2D_.Get(),\n                                         internal_d3d_11_texture_2D_.Get());\n    d3d_11_device_context_->Flush();\n    frame_pending_.store(false, std::memory_order_release);\n    has_frame_.store(true, std::memory_order_release);\n    return true;\n  }\n  return false;\n}"
     "angle_surface_manager.cc (Read)")
   _simplelive_replace(angle_source
     "ANGLESurfaceManager::~ANGLESurfaceManager() {\n  CleanUp(true);\n  ::ReleaseMutex(mutex_);\n  ::CloseHandle(mutex_);\n  instance_count_--;\n}"
@@ -209,7 +209,7 @@ function(simplelive_patch_media_kit_video)
     "angle_surface_manager.cc (destructor)")
   _simplelive_replace(angle_source
     "void ANGLESurfaceManager::Create() {\n  CleanUp(false);\n  if (!CreateD3DTexture()) {"
-    "void ANGLESurfaceManager::Create() {\n  CleanUp(false);\n  frame_pending_ = true;\n  if (!CreateD3DTexture()) {"
+    "void ANGLESurfaceManager::Create() {\n  CleanUp(false);\n  frame_pending_.store(false, std::memory_order_relaxed);\n  has_frame_.store(false, std::memory_order_relaxed);\n  if (!CreateD3DTexture()) {"
     "angle_surface_manager.cc (Create)")
   _simplelive_replace(angle_source
     [=[void ANGLESurfaceManager::CleanUp(bool release_context) {

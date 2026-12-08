@@ -84,7 +84,7 @@ class _Room extends LiveRoomController {
   void onClose() {}
 
   @override
-  void resetRoom(Site site, String roomId) {
+  void resetRoom(Site site, String roomId, {String initialCover = ''}) {
     resetRooms.add((site, roomId));
     rxSite.value = site;
     rxRoomId.value = roomId;

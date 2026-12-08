@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:get/get.dart';
 import 'package:simple_live_app/app/app_style.dart';
 
 class ShadowCard extends StatelessWidget {
@@ -15,15 +14,16 @@ class ShadowCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        boxShadow: Get.isDarkMode
+        boxShadow: isDark
             ? []
             : [
                 BoxShadow(
                   blurRadius: 4,
-                  color: Colors.grey.withAlpha(50),
+                  color: AppColors.lightText.withAlpha(18),
                 )
               ],
       ),

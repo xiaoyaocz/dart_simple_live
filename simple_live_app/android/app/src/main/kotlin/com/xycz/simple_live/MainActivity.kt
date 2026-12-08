@@ -11,30 +11,42 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.net.ConnectivityManager
-import android.net.Proxy
-import android.os.Build
+import android.database.ContentObserver
+import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.SystemClock
+import android.provider.Settings
+import android.system.Os
 import android.view.Display
+import android.view.OrientationEventListener
 
 class MainActivity: FlutterActivity() {
     companion object {
         private const val NOTIFICATION_CHANNEL_ID = "live_online_alerts"
         private const val EXTRA_SITE_ID = "simple_live_site_id"
         private const val EXTRA_ROOM_ID = "simple_live_room_id"
+        private const val EXTRA_SHORTCUT = "simple_live_shortcut"
         private const val REQUEST_POST_NOTIFICATIONS = 4102
     }
 
-    private var networkChannel: MethodChannel? = null
     private var notificationChannel: MethodChannel? = null
+    private var deepLinkChannel: MethodChannel? = null
+    private var backgroundPlaybackChannel: MethodChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var initialNotificationPayload: Map<String, String>? = null
+    private var initialDeepLinkAction: Map<String, String>? = null
     private var pipChannel: EventChannel? = null
     private var pipEvents: EventChannel.EventSink? = null
+    private var orientationChannel: EventChannel? = null
+    private var orientationEvents: EventChannel.EventSink? = null
+    private var orientationListener: OrientationEventListener? = null
+    private var autoRotateEnabled: Boolean = false
+    private var autoRotateObserver: ContentObserver? = null
     private var refreshChannel: MethodChannel? = null
     private var refreshManager: DisplayManager? = null
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -44,16 +56,14 @@ class MainActivity: FlutterActivity() {
             refreshChannel?.invokeMethod("displayChanged", null)
         }
     }
-    private var proxyReceiverRegistered = false
-    private val proxyReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            networkChannel?.invokeMethod("proxyChanged", null)
-        }
-    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        // FFmpeg can read inherited proxy variables when mpv's proxy is empty.
+        val proxyVariables = setOf("http_proxy", "https_proxy", "all_proxy", "ftp_proxy")
+        System.getenv().keys.filter { it.lowercase() in proxyVariables }.forEach(Os::unsetenv)
         super.configureFlutterEngine(flutterEngine)
         initialNotificationPayload = extractNotificationPayload(intent)
+        initialDeepLinkAction = extractDeepLinkAction(intent)
         ensureNotificationChannel()
 
         notificationChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "simple_live/notification")
@@ -114,32 +124,134 @@ class MainActivity: FlutterActivity() {
         }
         refreshManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         refreshManager?.registerDisplayListener(displayListener, android.os.Handler(mainLooper))
-        networkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "simple_live/network")
-        networkChannel?.setMethodCallHandler { call, result ->
-            if (call.method != "getSystemProxy") {
-                result.notImplemented()
-            } else {
-                try {
-                    val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                    val proxy = manager.defaultProxy
-                    result.success(if (proxy == null) null else mapOf(
-                        "host" to proxy.host,
-                        "port" to proxy.port,
-                        "exclusions" to proxy.exclusionList.toList()
-                    ))
-                } catch (error: Exception) {
-                    result.error("SYSTEM_PROXY", "Could not read system HTTP proxy", null)
+
+        deepLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "simple_live/deep_link")
+        deepLinkChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInitialAction" -> {
+                    result.success(initialDeepLinkAction)
+                    initialDeepLinkAction = null
                 }
+                else -> result.notImplemented()
             }
         }
-        val filter = IntentFilter(Proxy.PROXY_CHANGE_ACTION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(proxyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(proxyReceiver, filter)
+
+        orientationChannel = EventChannel(flutterEngine.dartExecutor.binaryMessenger, "simple_live/orientation")
+        orientationChannel?.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                orientationEvents = events
+                refreshAutoRotateEnabled()
+                val observer = object : ContentObserver(Handler(mainLooper)) {
+                    override fun onChange(selfChange: Boolean, uri: Uri?) {
+                        refreshAutoRotateEnabled()
+                    }
+                }
+                autoRotateObserver = observer
+                try {
+                    contentResolver.registerContentObserver(
+                        Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
+                        false,
+                        observer
+                    )
+                } catch (_: Exception) {}
+                var lastSentOrientation: String? = null
+                var lastSentAt = 0L
+                val listener = object : OrientationEventListener(this@MainActivity, SensorManager.SENSOR_DELAY_NORMAL) {
+                    override fun onOrientationChanged(angle: Int) {
+                        if (angle == ORIENTATION_UNKNOWN) return
+                        if (!autoRotateEnabled) return
+                        val classified = when {
+                            angle >= 330 || angle <= 30 -> "portrait"
+                            angle in 60..120 -> "landscapeRight"
+                            angle in 240..300 -> "landscapeLeft"
+                            else -> return
+                        }
+                        if (classified == lastSentOrientation) return
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastSentAt < 600L) return
+                        lastSentAt = now
+                        lastSentOrientation = classified
+                        orientationEvents?.success(classified)
+                    }
+                }
+                orientationListener = listener
+                if (listener.canDetectOrientation()) {
+                    listener.enable()
+                }
+            }
+
+            override fun onCancel(arguments: Any?) {
+                unregisterAutoRotateObserver()
+                orientationListener?.disable()
+                orientationListener = null
+                orientationEvents = null
+            }
+        })
+
+        backgroundPlaybackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "simple_live/background_playback")
+        backgroundPlaybackChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    val title = call.argument<String>("title") ?: ""
+                    val userName = call.argument<String>("userName") ?: ""
+                    val intent = Intent(this, MediaPlaybackForegroundService::class.java).apply {
+                        action = MediaPlaybackForegroundService.ACTION_START
+                        putExtra(MediaPlaybackForegroundService.EXTRA_TITLE, title)
+                        putExtra(MediaPlaybackForegroundService.EXTRA_USER_NAME, userName)
+                    }
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                    } catch (_: Exception) {}
+                    result.success(null)
+                }
+                "stop" -> {
+                    stopBackgroundPlaybackService()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
         }
-        proxyReceiverRegistered = true
+    }
+
+    private fun refreshAutoRotateEnabled() {
+        autoRotateEnabled = try {
+            Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun unregisterAutoRotateObserver() {
+        val observer = autoRotateObserver ?: return
+        autoRotateObserver = null
+        try {
+            contentResolver.unregisterContentObserver(observer)
+        } catch (_: Exception) {}
+    }
+
+    private fun stopBackgroundPlaybackService() {
+        try {
+            stopService(Intent(this, MediaPlaybackForegroundService::class.java))
+        } catch (_: Exception) {}
+    }
+
+    override fun onPause() {
+        orientationListener?.disable()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshAutoRotateEnabled()
+        orientationListener?.let {
+            if (it.canDetectOrientation()) {
+                it.enable()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -148,6 +260,10 @@ class MainActivity: FlutterActivity() {
         val payload = extractNotificationPayload(intent)
         if (payload != null) {
             notificationChannel?.invokeMethod("onNotificationClick", payload)
+        }
+        val action = extractDeepLinkAction(intent)
+        if (action != null) {
+            deepLinkChannel?.invokeMethod("onAction", action)
         }
     }
 
@@ -169,6 +285,21 @@ class MainActivity: FlutterActivity() {
         val roomId = intent.getStringExtra(EXTRA_ROOM_ID) ?: return null
         if (siteId.isEmpty() || roomId.isEmpty()) return null
         return mapOf("siteId" to siteId, "roomId" to roomId)
+    }
+
+    private fun extractDeepLinkAction(intent: Intent?): Map<String, String>? {
+        if (intent == null) return null
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!sharedText.isNullOrEmpty()) {
+                return mapOf("type" to "share", "value" to sharedText)
+            }
+        }
+        val shortcut = intent.getStringExtra(EXTRA_SHORTCUT)?.trim()
+        if (!shortcut.isNullOrEmpty()) {
+            return mapOf("type" to "shortcut", "value" to shortcut)
+        }
+        return null
     }
 
     private fun ensureNotificationChannel() {
@@ -225,9 +356,17 @@ class MainActivity: FlutterActivity() {
         refreshManager?.unregisterDisplayListener(displayListener)
         refreshChannel?.setMethodCallHandler(null)
         refreshChannel = null
-        if (proxyReceiverRegistered) unregisterReceiver(proxyReceiver)
-        networkChannel?.setMethodCallHandler(null)
-        networkChannel = null
+        unregisterAutoRotateObserver()
+        orientationListener?.disable()
+        orientationListener = null
+        orientationEvents = null
+        orientationChannel?.setStreamHandler(null)
+        orientationChannel = null
+        backgroundPlaybackChannel?.setMethodCallHandler(null)
+        backgroundPlaybackChannel = null
+        stopBackgroundPlaybackService()
+        deepLinkChannel?.setMethodCallHandler(null)
+        deepLinkChannel = null
         super.onDestroy()
     }
 

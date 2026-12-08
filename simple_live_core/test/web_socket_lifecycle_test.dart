@@ -91,4 +91,97 @@ void main() {
     expect(socket.status, SocketStatus.connected);
     expect(socket.heartBeatTimer?.isActive, isTrue);
   });
+
+  test('onError retries up to maxReconnectTime with backoff and resets on message',
+      () async {
+    final channels = <_Channel>[];
+    final reconnectEvents = <int>[];
+    final closes = <String>[];
+    final delays = <Duration>[];
+    final socket = WebScoketUtils(
+      url: 'wss://primary.test',
+      heartBeatTime: 5000,
+      onReconnect: () => reconnectEvents.add(1),
+      onClose: closes.add,
+      reconnectDelayBuilder: (attempt) {
+        final d = Duration(milliseconds: 10 * attempt);
+        delays.add(d);
+        return d;
+      },
+      connectChannel: (_, __) {
+        final channel = _Channel();
+        channels.add(channel);
+        return channel;
+      },
+    );
+    socket.maxReconnectTime = 2;
+    addTearDown(socket.close);
+
+    socket.connect();
+    channels.first.gate.complete();
+    await flush();
+
+    // Inject stream error -> schedules reconnect #1 instead of permanently stopping.
+    channels.first.messages.addError(StateError('network blip'));
+    await flush();
+    expect(reconnectEvents.length, 1);
+    expect(closes, isEmpty);
+    expect(socket.reconnectTime, 1);
+    expect(delays.last, const Duration(milliseconds: 10));
+
+    // Wait for reconnect #1 to succeed and receive a message -> reconnectTime resets to 0.
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    channels.last.gate.complete();
+    await flush();
+    channels.last.messages.add('recovered');
+    await flush();
+    expect(socket.reconnectTime, 0);
+
+    // Exhaust retries: initial error -> #1 -> fail -> #2 -> fail -> exhausted.
+    var cursor = channels.length;
+    channels.last.messages.addError(StateError('drop-0'));
+    await flush();
+
+    while (closes.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 35));
+      if (cursor >= channels.length) break;
+      while (cursor < channels.length) {
+        final c = channels[cursor++];
+        if (!c.gate.isCompleted) {
+          c.gate.completeError(StateError('hs-$cursor'));
+          await flush();
+        }
+      }
+    }
+    expect(closes.any((msg) => msg.contains('重连超过最大次数')), isTrue);
+  });
+
+  test('close() during reconnect backoff cancels scheduled reconnect timer',
+      () async {
+    final channels = <_Channel>[];
+    final socket = WebScoketUtils(
+      url: 'wss://primary.test',
+      heartBeatTime: 5000,
+      reconnectDelayBuilder: (_) => const Duration(milliseconds: 30),
+      connectChannel: (_, __) {
+        final channel = _Channel();
+        channels.add(channel);
+        return channel;
+      },
+    );
+    addTearDown(socket.close);
+
+    socket.connect();
+    channels.first.gate.complete();
+    await flush();
+    channels.first.messages.addError(StateError('blip'));
+    await flush();
+    expect(socket.reconnectTimer, isNotNull);
+
+    socket.close();
+    expect(socket.reconnectTimer, isNull);
+    final countAfterClose = channels.length;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(channels.length, countAfterClose);
+  });
 }

@@ -4,6 +4,7 @@ import 'package:simple_live_app/app/controller/base_controller.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
+import 'package:simple_live_app/services/direct_network.dart';
 
 class BiliBiliWebLoginController extends BaseController {
   static const _postLoginHosts = {
@@ -32,6 +33,7 @@ class BiliBiliWebLoginController extends BaseController {
   }
 
   InAppWebViewController? webViewController;
+  late final webViewNetworkReady = DirectNetwork.ensureWebViewDirect();
   final CookieManager cookieManager = CookieManager.instance();
   bool _completingLogin = false;
 

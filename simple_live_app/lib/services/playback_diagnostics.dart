@@ -7,17 +7,20 @@ class PlaybackSnapshot {
   final int? voDrops, decoderDrops;
   final String hardwareDecoder;
   final Duration elapsed;
+  final bool hasDropCounters;
   // The current mpv embedding has no presentation-frame counter. Never use
   // estimated-vf-fps or display Hz as a substitute for measured rendering FPS.
   double? get renderFps => null;
-  const PlaybackSnapshot(
-      {this.sourceFps,
-      this.outputFps,
-      this.cacheSeconds,
-      this.voDrops,
-      this.decoderDrops,
-      this.hardwareDecoder = '',
-      this.elapsed = Duration.zero});
+  const PlaybackSnapshot({
+    this.sourceFps,
+    this.outputFps,
+    this.cacheSeconds,
+    this.voDrops,
+    this.decoderDrops,
+    this.hardwareDecoder = '',
+    this.elapsed = Duration.zero,
+    this.hasDropCounters = true,
+  });
 }
 
 /// Six read-only mpv queries/second, never per-frame Dart callbacks.
@@ -25,13 +28,21 @@ class PlaybackDiagnostics with WidgetsBindingObserver {
   final Future<String> Function(String) read;
   final double? Function()? readPassiveCacheSeconds;
   final bool passiveOnlyByDefault;
+  final Duration? passiveDropProbeInterval;
   final void Function(PlaybackSnapshot)? onSample;
+  final DateTime Function()? _now;
+  final DateTime? _startedAt;
+
   PlaybackDiagnostics({
     required this.read,
     this.readPassiveCacheSeconds,
     this.passiveOnlyByDefault = false,
+    this.passiveDropProbeInterval,
     this.onSample,
-  });
+    DateTime Function()? now,
+  })  : _now = now,
+        _startedAt = now?.call();
+
   final snapshot = const PlaybackSnapshot().obs;
   final _clock = Stopwatch()..start();
   Timer? _timer;
@@ -42,6 +53,10 @@ class PlaybackDiagnostics with WidgetsBindingObserver {
       _observing = false,
       _detailedSampling = false;
   int _generation = 0;
+  Duration? _lastPassiveDropProbeElapsed;
+
+  Duration get _currentElapsed =>
+      _now != null ? _now!.call().difference(_startedAt!) : _clock.elapsed;
 
   void setDetailedSampling(bool enabled) {
     if (_closed || _detailedSampling == enabled) return;
@@ -71,21 +86,69 @@ class PlaybackDiagnostics with WidgetsBindingObserver {
         Timer.periodic(const Duration(seconds: 1), (_) => unawaited(sample()));
   }
 
+  Future<String> _readSafe(
+    String key, {
+    Duration timeout = const Duration(seconds: 1),
+  }) async {
+    try {
+      return await read(key).timeout(timeout);
+    } on Exception {
+      return '';
+    } on AssertionError {
+      // The player may have been destroyed while a sample was pending.
+      return '';
+    }
+  }
+
+  double? _parseNumber(String raw, {bool positive = false}) {
+    final n = double.tryParse(raw);
+    return n != null && n.isFinite && (positive ? n > 0 : n >= 0) ? n : null;
+  }
+
   Future<void> sample() async {
     if (_closed || _busy || !_foreground) return;
     _busy = true;
     final generation = _generation;
     try {
+      final elapsed = _currentElapsed;
       if (passiveOnlyByDefault && !_detailedSampling) {
+        final probeInterval = passiveDropProbeInterval;
+        final lastProbe = _lastPassiveDropProbeElapsed;
+        final shouldProbeDrops = probeInterval != null &&
+            (lastProbe == null || elapsed - lastProbe >= probeInterval);
+        if (!shouldProbeDrops) {
+          final value = PlaybackSnapshot(
+            elapsed: elapsed,
+            cacheSeconds: readPassiveCacheSeconds?.call(),
+            hasDropCounters: false,
+          );
+          if (_closed || !_foreground || generation != _generation) return;
+          snapshot.value = value;
+          onSample?.call(value);
+          return;
+        }
+        _lastPassiveDropProbeElapsed = elapsed;
+        final values = await Future.wait([
+          'container-fps',
+          'frame-drop-count',
+          'decoder-frame-drop-count',
+          'hwdec-current',
+        ].map((key) =>
+            _readSafe(key, timeout: const Duration(milliseconds: 500))));
+        if (_closed || !_foreground || generation != _generation) return;
         final value = PlaybackSnapshot(
-          elapsed: _clock.elapsed,
+          elapsed: elapsed,
+          sourceFps: _parseNumber(values[0], positive: true),
+          voDrops: _parseNumber(values[1])?.toInt(),
+          decoderDrops: _parseNumber(values[2])?.toInt(),
+          hardwareDecoder: values[3],
           cacheSeconds: readPassiveCacheSeconds?.call(),
         );
-        if (_closed || !_foreground || generation != _generation) return;
         snapshot.value = value;
         onSample?.call(value);
         return;
       }
+
       final values = await Future.wait([
         'container-fps',
         'estimated-vf-fps',
@@ -93,32 +156,17 @@ class PlaybackDiagnostics with WidgetsBindingObserver {
         'decoder-frame-drop-count',
         'hwdec-current',
         'demuxer-cache-duration',
-      ].map((key) async {
-        try {
-          return await read(key).timeout(const Duration(seconds: 1));
-        } on Exception {
-          return '';
-        } on AssertionError {
-          // The player may have been destroyed while a sample was pending.
-          return '';
-        }
-      }));
+      ].map(_readSafe));
       if (_closed || !_foreground || generation != _generation) return;
-      double? number(int i, {bool positive = false}) {
-        final n = double.tryParse(values[i]);
-        return n != null && n.isFinite && (positive ? n > 0 : n >= 0)
-            ? n
-            : null;
-      }
-
       final value = PlaybackSnapshot(
-          elapsed: _clock.elapsed,
-          sourceFps: number(0, positive: true),
-          outputFps: number(1, positive: true),
-          voDrops: number(2)?.toInt(),
-          decoderDrops: number(3)?.toInt(),
-          hardwareDecoder: values[4],
-          cacheSeconds: number(5));
+        elapsed: elapsed,
+        sourceFps: _parseNumber(values[0], positive: true),
+        outputFps: _parseNumber(values[1], positive: true),
+        voDrops: _parseNumber(values[2])?.toInt(),
+        decoderDrops: _parseNumber(values[3])?.toInt(),
+        hardwareDecoder: values[4],
+        cacheSeconds: _parseNumber(values[5]),
+      );
       snapshot.value = value;
       onSample?.call(value);
     } finally {
@@ -128,6 +176,7 @@ class PlaybackDiagnostics with WidgetsBindingObserver {
 
   void reset() {
     ++_generation;
+    _lastPassiveDropProbeElapsed = null;
     snapshot.value = const PlaybackSnapshot();
   }
 

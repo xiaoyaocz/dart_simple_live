@@ -33,7 +33,7 @@ class SettingsSwitch extends StatelessWidget {
               style: Theme.of(context)
                   .textTheme
                   .bodySmall!
-                  .copyWith(color: Colors.grey),
+                  .copyWith(color: AppColors.secondaryText(context)),
             )
           : null,
       value: value,

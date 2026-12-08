@@ -39,12 +39,27 @@ void main() {
       const DanmakuSpan.text('文字'),
       DanmakuSpan.image('[看]', MemoryImage(_png))
     ]);
-    final item = DanmakuItem(
-        content: content, width: 0, height: 0, fontFamily: 'monospace');
-    item.drawParagraphIfNeeded(20, 4, 1.5, 1);
     final paragraph = DmUtils.generateParagraph(
         content: content, fontSize: 20, fontWeight: 4, fontFamily: 'monospace');
+    final item = DanmakuItem(
+        content: content,
+        width: paragraph.maxIntrinsicWidth + 1.5,
+        height: paragraph.height + 1.5,
+        fontFamily: 'monospace')
+      ..initializeInlineImages(paragraph, 20, 1.5);
+    final picture = DmUtils.recordDanmakuPicture(
+      contentParagraph: paragraph,
+      content: content,
+      fontSize: 20,
+      fontWeight: 4,
+      strokeWidth: 1.5,
+      devicePixelRatio: 1,
+      fontFamily: item.fontFamily,
+    );
+    expect(item.fontFamily, 'monospace');
     expect(item.width, closeTo(paragraph.maxIntrinsicWidth + 1.5, 0.01));
+    expect(picture.width, closeTo(paragraph.maxIntrinsicWidth + 1.5, 0.01));
+    picture.picture.dispose();
     paragraph.dispose();
     item.dispose();
   });

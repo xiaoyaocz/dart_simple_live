@@ -33,6 +33,10 @@ class RemoteSyncWebDAVController extends BaseController {
       ? AppSettingsController.instance.webDavAutoSync.value
       : false;
 
+  bool get webDavWifiOnly => Get.isRegistered<AppSettingsController>()
+      ? AppSettingsController.instance.webDavWifiOnly.value
+      : false;
+
   String get lastAutoSyncStatus => Get.isRegistered<WebDavAutoSyncService>()
       ? WebDavAutoSyncService.instance.lastAutoSyncStatus.value
       : '';
@@ -47,6 +51,11 @@ class RemoteSyncWebDAVController extends BaseController {
         WebDavAutoSyncService.instance.cancelPending();
       }
     }
+  }
+
+  void setWebDavWifiOnly(bool enabled) {
+    if (!Get.isRegistered<AppSettingsController>()) return;
+    AppSettingsController.instance.setWebDavWifiOnly(enabled);
   }
 
   @override

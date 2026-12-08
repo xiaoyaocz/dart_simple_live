@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_live_app/modules/live_room/api_danmaku_panel.dart';
 import 'package:simple_live_app/modules/live_room/danmaku_composer.dart';
+import 'package:simple_live_app/modules/live_room/official_danmaku_panel.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controls.dart';
 import 'package:simple_live_app/services/danmaku_sender.dart';
 import 'package:simple_live_app/services/room_emoticons.dart';
@@ -28,6 +30,39 @@ class _Sender implements DanmakuSender {
 }
 
 void main() {
+  for (final (size, compact) in [
+    (const Size(360, 800), true),
+    (const Size(844, 390), false),
+  ]) {
+    testWidgets('Android fullscreen compose button opens the editor at $size',
+        (tester) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var requests = 0;
+      await tester.pumpWidget(MaterialApp(home: StatefulBuilder(
+        builder: (context, setState) => Scaffold(body: Stack(children: [
+          Center(child: FullscreenDanmakuComposeButton(
+            compact: compact,
+            onPressed: () => setState(() => requests++),
+          )),
+          Offstage(child: ApiDanmakuPanel(
+            siteId: 'bilibili',
+            roomId: '1',
+            focusRequest: requests,
+            resolveLoginView: () => null,
+            senderFactory: (_) => _Sender(),
+            isAndroidHost: true,
+          )),
+        ])),
+      )));
+      await tester.tap(find.byTooltip('发弹幕'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final site in ['bilibili', 'douyu', 'huya', 'douyin']) {
     testWidgets('$site Enter opens one lower-centered floating composer sharing draft and sender',
         (tester) async {
@@ -247,5 +282,80 @@ void main() {
     await tester.pump();
     expect(sent, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('deferOfficialHost 延迟挂载 OfficialDanmakuPanel，直到首帧就绪、聚焦或 3s 兜底',
+      (tester) async {
+    final pendingEnv = Completer<WebViewEnvironment?>().future;
+    var ready = false;
+    late StateSetter rebuild;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(
+          builder: (context, setState) {
+            rebuild = setState;
+            return ApiDanmakuPanel(
+              siteId: 'huya',
+              roomId: '1',
+              focusRequest: 0,
+              resolveLoginView: () => null,
+              searchEnvironment: pendingEnv,
+              deferOfficialHost: true,
+              officialHostReady: ready,
+            );
+          },
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(find.byType(OfficialDanmakuPanel), findsNothing);
+
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(OfficialDanmakuPanel), findsNothing);
+
+    // 1. 首帧就绪触发立即挂载
+    rebuild(() => ready = true);
+    await tester.pump();
+    expect(find.byType(OfficialDanmakuPanel), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+
+    // 2. 聚焦输入框触发提前挂载
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ApiDanmakuPanel(
+          siteId: 'douyin',
+          roomId: '2',
+          focusRequest: 0,
+          resolveLoginView: () => null,
+          searchEnvironment: pendingEnv,
+          deferOfficialHost: true,
+          officialHostReady: false,
+        ),
+      ),
+    ));
+    expect(find.byType(OfficialDanmakuPanel), findsNothing);
+    await tester.showKeyboard(find.byType(TextField));
+    await tester.pump();
+    expect(find.byType(OfficialDanmakuPanel), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+
+    // 3. 3 秒超时兜底触发挂载
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ApiDanmakuPanel(
+          siteId: 'huya',
+          roomId: '3',
+          focusRequest: 0,
+          resolveLoginView: () => null,
+          searchEnvironment: pendingEnv,
+          deferOfficialHost: true,
+          officialHostReady: false,
+        ),
+      ),
+    ));
+    expect(find.byType(OfficialDanmakuPanel), findsNothing);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.byType(OfficialDanmakuPanel), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 }

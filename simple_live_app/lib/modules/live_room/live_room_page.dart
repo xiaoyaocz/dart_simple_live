@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:simple_live_app/widgets/live_message_content.dart';
 import 'dart:io';
 import 'package:simple_live_app/modules/live_room/api_danmaku_panel.dart';
@@ -15,6 +16,7 @@ import 'package:simple_live_app/app/constant.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
+import 'package:simple_live_app/app/utils/error_message_formatter.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controls.dart';
 import 'package:simple_live_app/modules/live_room/player/video_filter_quality.dart';
@@ -39,17 +41,14 @@ class LiveRoomPage extends StatelessWidget {
 
   LiveRoomController get controller => Get.find<LiveRoomController>(tag: roomTag);
 
-  static bool _useLightChatSurface(BuildContext context) =>
-      Theme.of(context).platform == TargetPlatform.windows &&
-      Theme.of(context).brightness == Brightness.light;
-
   @override
   Widget build(BuildContext context) {
     final page = Obx(
       () {
         if (controller.loadError.value) {
           return Scaffold(
-            appBar: AppBar(
+            appBar: appTopBar(
+              context,
               title: const Text("直播间加载失败"),
             ),
             body: Padding(
@@ -69,17 +68,17 @@ class LiveRoomPage extends StatelessWidget {
                   ),
                   AppStyle.vGap4,
                   Text(
-                    controller.error?.toString() ?? "未知错误",
+                    formatUserFriendlyError(controller.error ?? "未知错误"),
                     textAlign: TextAlign.center,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    style: TextStyle(fontSize: 12, color: AppColors.secondaryText(context)),
                   ),
                   AppStyle.vGap4,
                   Text(
                     "${controller.rxSite.value.id} - ${controller.rxRoomId.value}",
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    style: TextStyle(fontSize: 12, color: AppColors.secondaryText(context)),
                   ),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -126,7 +125,17 @@ class LiveRoomPage extends StatelessWidget {
               controller.exitFull();
             },
             child: Scaffold(
-              body: buildMediaPlayer(),
+              body: Platform.isAndroid
+                  ? Stack(
+                      children: [
+                        buildMediaPlayer(),
+                        Offstage(
+                          offstage: true,
+                          child: _buildApiDanmakuPanel(fullscreenHost: true),
+                        ),
+                      ],
+                    )
+                  : buildMediaPlayer(),
             ),
           );
         } else {
@@ -191,7 +200,8 @@ class LiveRoomPage extends StatelessWidget {
         return Scaffold(
           appBar: fullScreen
               ? null
-              : AppBar(
+              : appTopBar(
+                  context,
                   flexibleSpace: Platform.isWindows ||
                           Platform.isLinux ||
                           Platform.isMacOS
@@ -219,6 +229,10 @@ class LiveRoomPage extends StatelessWidget {
   }
 
   Widget buildPhoneUI(BuildContext context) {
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final compactKeyboard = Platform.isAndroid &&
+        viewInsetsBottom > 0 &&
+        MediaQuery.sizeOf(context).height - viewInsetsBottom < 520;
     return SafeArea(
       top: false,
       child: Column(
@@ -227,7 +241,7 @@ class LiveRoomPage extends StatelessWidget {
             aspectRatio: 16 / 9,
             child: buildMediaPlayer(),
           ),
-          buildUserProfile(context),
+          if (!compactKeyboard) buildUserProfile(context),
           buildMessageArea(),
         ],
       ),
@@ -311,17 +325,24 @@ class LiveRoomPage extends StatelessWidget {
         );
     final video = Stack(
       children: [
-        Platform.isWindows
-            ? LayoutBuilder(
-                builder: (context, constraints) {
-                  controller.updateWindowsVideoViewport(
-                    constraints.biggest,
-                    MediaQuery.devicePixelRatioOf(context),
-                  );
-                  return buildVideoWidget();
-                },
-              )
-            : buildVideoWidget(),
+        Obx(
+          () => AnimatedOpacity(
+            opacity: controller.routeSwitchFading.value ? 0.85 : 1.0,
+            duration: const Duration(milliseconds: 150),
+            child: Platform.isWindows
+                ? LayoutBuilder(
+                    builder: (context, constraints) {
+                      controller.updateWindowsVideoViewport(
+                        constraints.biggest,
+                        MediaQuery.devicePixelRatioOf(context),
+                      );
+                      return buildVideoWidget();
+                    },
+                  )
+                : buildVideoWidget(),
+          ),
+        ),
+        _RoomCoverOverlay(controller: controller),
         Obx(
           () => Visibility(
             visible: controller.audioOnlyMode.value &&
@@ -394,15 +415,16 @@ class LiveRoomPage extends StatelessWidget {
   }
 
   Widget buildUserProfile(BuildContext context) {
+    final palette = ChatPanelPalette.of(context);
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
         border: Border(
           top: BorderSide(
-            color: Colors.grey.withAlpha(25),
+            color: palette.divider,
           ),
           bottom: BorderSide(
-            color: Colors.grey.withAlpha(25),
+            color: palette.divider,
           ),
         ),
       ),
@@ -416,7 +438,7 @@ class LiveRoomPage extends StatelessWidget {
           children: [
             Container(
               decoration: BoxDecoration(
-                border: Border.all(color: Colors.grey.withAlpha(50)),
+                border: Border.all(color: Theme.of(context).dividerColor),
                 borderRadius: AppStyle.radius24,
               ),
               child: GestureDetector(
@@ -451,9 +473,9 @@ class LiveRoomPage extends StatelessWidget {
                       AppStyle.hGap4,
                       Text(
                         controller.site.name,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
-                          color: Colors.grey,
+                          color: palette.systemNotice,
                         ),
                       ),
                     ],
@@ -543,7 +565,7 @@ class LiveRoomPage extends StatelessWidget {
         color: Theme.of(context).cardColor,
         border: Border(
           top: BorderSide(
-            color: Colors.grey.withAlpha(25),
+            color: Theme.of(context).dividerColor,
           ),
         ),
       ),
@@ -612,77 +634,150 @@ class LiveRoomPage extends StatelessWidget {
         length: controller.site.id == Constant.kBiliBili ? 4 : 3,
         child: Column(
           children: [
-            TabBar(
-              indicatorSize: TabBarIndicatorSize.tab,
-              labelPadding: EdgeInsets.zero,
-              indicatorWeight: 1.0,
-              tabs: [
-                const Tab(
-                  text: "聊天",
-                ),
-                if (controller.site.id == Constant.kBiliBili)
-                  Tab(
-                    child: Obx(
-                      () => Text(
-                        controller.superChats.isNotEmpty
-                            ? "SC(${controller.superChats.length})"
-                            : "SC",
-                      ),
+            Builder(
+              builder: (context) {
+                final palette = ChatPanelPalette.of(context);
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: palette.tabBarSurface,
+                    border: Border(
+                      bottom: BorderSide(color: palette.divider),
                     ),
                   ),
-                const Tab(
-                  text: "关注",
-                ),
-                const Tab(
-                  text: "设置",
-                ),
-              ],
+                  child: TabBar(
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    labelPadding: EdgeInsets.zero,
+                    indicatorWeight: 2.0,
+                    indicatorColor: palette.tabSelected,
+                    labelColor: palette.tabSelected,
+                    unselectedLabelColor: palette.tabUnselected,
+                    dividerColor: Colors.transparent,
+                    tabs: [
+                      const Tab(
+                        text: "聊天",
+                      ),
+                      if (controller.site.id == Constant.kBiliBili)
+                        Tab(
+                          child: Obx(
+                            () => Text(
+                              controller.superChats.isNotEmpty
+                                  ? "SC(${controller.superChats.length})"
+                                  : "SC",
+                            ),
+                          ),
+                        ),
+                      const Tab(
+                        text: "关注",
+                      ),
+                      const Tab(
+                        text: "设置",
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
             Expanded(
               child: TabBarView(
                 children: [
-                  buildOfficialChatArea(Obx(() {
-                    final chatGap =
-                        AppSettingsController.instance.chatTextGap.value * 2;
-                    return Stack(
-                      children: [
-                        GestureDetector(
-                          // 覆盖文字和空白处，双击与“最新”按钮保持相同行为。
-                          behavior: HitTestBehavior.opaque,
-                          onDoubleTap: scrollToLatest,
-                          child: RepaintBoundary(
-                            child: ListView.separated(
-                              controller: controller.scrollController,
-                              addAutomaticKeepAlives: false,
-                              separatorBuilder: (_, i) => SizedBox(
-                                // *2与原来的EdgeInsets.symmetric(vertical: )做兼容
-                                height: chatGap,
+                  buildOfficialChatArea(
+                    Builder(
+                      builder: (context) => Obx(() {
+                        final settings = AppSettingsController.instance;
+                        final chatGap = settings.chatTextGap.value * 2;
+                        final fontSize = settings.chatTextSize.value;
+                        final bubbleStyle = settings.chatBubbleStyle.value;
+                        final renderRevision =
+                            controller.chatRenderRevision.value;
+                        final isDark =
+                            Theme.of(context).brightness == Brightness.dark;
+                        final palette = ChatPanelPalette.fromDark(isDark);
+                        controller.chatWidgetCache.syncSignature((
+                          isDark,
+                          fontSize,
+                          bubbleStyle,
+                          renderRevision,
+                        ));
+                        final items = controller.messages;
+                        final count = items.length;
+                        final indexMap = Map<LiveMessage, int>.identity();
+                        for (var i = 0; i < count; i++) {
+                          indexMap[items[i]] = i;
+                        }
+                        return Stack(
+                          children: [
+                            GestureDetector(
+                              // 覆盖文字和空白处，双击与“最新”按钮保持相同行为。
+                              behavior: HitTestBehavior.opaque,
+                              onDoubleTap: scrollToLatest,
+                              child: RepaintBoundary(
+                                child: ListView.custom(
+                                  controller: controller.scrollController,
+                                  padding: AppStyle.edgeInsetsA12,
+                                  childrenDelegate: SliverChildBuilderDelegate(
+                                    (context, i) {
+                                      final item = items[i];
+                                      final child = controller.chatWidgetCache
+                                          .getOrBuild(
+                                        item,
+                                        () =>
+                                            buildCachedInteractiveMessageItem(
+                                          item,
+                                          isDark: isDark,
+                                          fontSize: fontSize,
+                                          bubbleStyle: bubbleStyle,
+                                        ),
+                                      );
+                                      return KeyedSubtree(
+                                        key: ObjectKey(item),
+                                        child: i < count - 1
+                                            ? Padding(
+                                                padding: EdgeInsets.only(
+                                                  bottom: chatGap,
+                                                ),
+                                                child: child,
+                                              )
+                                            : child,
+                                      );
+                                    },
+                                    childCount: count,
+                                    addAutomaticKeepAlives: false,
+                                    findChildIndexCallback: (key) {
+                                      if (key is ObjectKey &&
+                                          key.value is LiveMessage) {
+                                        return indexMap[
+                                            key.value as LiveMessage];
+                                      }
+                                      return null;
+                                    },
+                                  ),
+                                ),
                               ),
-                              padding: AppStyle.edgeInsetsA12,
-                              itemCount: controller.messages.length,
-                              itemBuilder: (context, i) {
-                                var item = controller.messages[i];
-                                return buildInteractiveMessageItem(
-                                    context, item);
-                              },
                             ),
-                          ),
-                        ),
-                        Visibility(
-                          visible: controller.disableAutoScroll.value,
-                          child: Positioned(
-                            right: 12,
-                            bottom: 12,
-                            child: ElevatedButton.icon(
-                              onPressed: scrollToLatest,
-                              icon: const Icon(Icons.expand_more),
-                              label: const Text("最新"),
+                            Visibility(
+                              visible: controller.disableAutoScroll.value,
+                              child: Positioned(
+                                right: 12,
+                                bottom: 12,
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: palette.bubbleFill,
+                                    foregroundColor: palette.tabSelected,
+                                    side: BorderSide(
+                                      color: palette.bubbleBorder,
+                                    ),
+                                  ),
+                                  onPressed: scrollToLatest,
+                                  icon: const Icon(Icons.expand_more),
+                                  label: const Text("最新"),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ],
-                    );
-                  })),
+                          ],
+                        );
+                      }),
+                    ),
+                  ),
                   if (controller.site.id == Constant.kBiliBili)
                     buildSuperChats(),
                   buildFollowList(),
@@ -702,11 +797,39 @@ class LiveRoomPage extends StatelessWidget {
         controller.isSelfMessage(message)) {
       return child;
     }
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onLongPress: () => showChatMessageActions(context, message),
-      onSecondaryTapUp: (details) => showChatMessageActions(
-        context,
+    return _InteractiveChatMessageTile(
+      onLongPress: (tileContext) =>
+          showChatMessageActions(tileContext, message),
+      onSecondaryTapUp: (tileContext, details) => showChatMessageActions(
+        tileContext,
+        message,
+        position: details.globalPosition,
+      ),
+      child: child,
+    );
+  }
+
+  Widget buildCachedInteractiveMessageItem(
+    LiveMessage message, {
+    required bool isDark,
+    required double fontSize,
+    required bool bubbleStyle,
+  }) {
+    final child = _buildMessageItemContent(
+      message,
+      isDark: isDark,
+      fontSize: fontSize,
+      bubbleStyle: bubbleStyle,
+    );
+    if (message.userName == 'LiveSysMessage' ||
+        controller.isSelfMessage(message)) {
+      return child;
+    }
+    return _InteractiveChatMessageTile(
+      onLongPress: (tileContext) =>
+          showChatMessageActions(tileContext, message),
+      onSecondaryTapUp: (tileContext, details) => showChatMessageActions(
+        tileContext,
         message,
         position: details.globalPosition,
       ),
@@ -808,90 +931,177 @@ class LiveRoomPage extends StatelessWidget {
   }
 
   Widget buildMessageItem(BuildContext context, LiveMessage message) {
-    final lightChat = _useLightChatSurface(context);
-    const readableStyle = TextStyle(
-      color: Color(0xFF49576A),
-      fontWeight: FontWeight.w500,
-      height: 1.45,
-    );
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Obx(() {
       final size = AppSettingsController.instance.chatTextSize.value;
-      if (message.userName == 'LiveSysMessage') {
-        return Text(
-          message.message,
-          style: lightChat
-              ? readableStyle.copyWith(fontSize: size)
-              : TextStyle(color: Colors.grey, fontSize: size),
-        );
-      }
-      final isSelf = controller.isSelfMessage(message);
-      final content = LiveMessageContent(
-        userName: message.userName,
-        isSelf: isSelf,
-        parts: controller.messageParts(message),
+      final bubbleStyle = AppSettingsController.instance.chatBubbleStyle.value;
+      return _buildMessageItemContent(
+        message,
+        isDark: isDark,
         fontSize: size,
-        color: lightChat
-            ? const Color(0xFF1C2633)
-            : Get.isDarkMode
-                ? Colors.white
-                : AppColors.black333,
-        labelStyle: lightChat ? readableStyle : null,
+        bubbleStyle: bubbleStyle,
       );
-      if (isSelf) return SelfChatHighlight(child: content);
-      if (!AppSettingsController.instance.chatBubbleStyle.value) return content;
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Flexible(
-            child: Container(
-              decoration: BoxDecoration(
-                color: lightChat
-                    ? const Color(0xFFE7EDF4)
-                    : Colors.blueGrey.withAlpha(25),
-                borderRadius: const BorderRadius.only(
-                  topRight: Radius.circular(12),
-                  bottomLeft: Radius.circular(12),
-                  bottomRight: Radius.circular(12),
+    });
+  }
+
+  Widget _buildMessageItemContent(
+    LiveMessage message, {
+    required bool isDark,
+    required double fontSize,
+    required bool bubbleStyle,
+  }) {
+    final palette = ChatPanelPalette.fromDark(isDark);
+    if (message.userName == 'LiveSysMessage') {
+      final sysStyle = palette.systemStyle(fontSize);
+      final data = message.data;
+      if (data is Map &&
+          data['action'] == 'restore_quality' &&
+          controller.canRestoreOriginalQuality) {
+        return Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          children: [
+            Text(message.message, style: sysStyle),
+            InkWell(
+              onTap: controller.restoreOriginalQuality,
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  '恢复原画质',
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    color: palette.actionLink,
+                    fontWeight: FontWeight.w600,
+                    height: 1.45,
+                    decoration: TextDecoration.underline,
+                  ),
                 ),
               ),
-              padding: AppStyle.edgeInsetsA4.copyWith(left: 12, right: 12),
-              child: content,
             ),
+          ],
+        );
+      }
+      return Text(
+        message.message,
+        style: sysStyle,
+      );
+    }
+    final isSelf = controller.isSelfMessage(message);
+    final content = LiveMessageContent(
+      userName: message.userName,
+      isSelf: isSelf,
+      parts: controller.messageParts(message),
+      fontSize: fontSize,
+      color: palette.body,
+      labelStyle: palette.nicknameStyle(fontSize),
+    );
+    if (isSelf) return SelfChatHighlight(child: content);
+    if (!bubbleStyle) return content;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Flexible(
+          child: Container(
+            decoration: BoxDecoration(
+              color: palette.bubbleFill,
+              border: Border.all(color: palette.bubbleBorder),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(4),
+                topRight: Radius.circular(12),
+                bottomLeft: Radius.circular(12),
+                bottomRight: Radius.circular(12),
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            child: content,
           ),
+        ),
+      ],
+    );
+  }
+
+  bool get _supportsDanmakuComposer => Platform.isWindows || Platform.isAndroid;
+
+  Widget _buildApiDanmakuPanel({bool fullscreenHost = false}) {
+    return Obx(() {
+      final siteId = controller.rxSite.value.id;
+      final roomId = controller.rxRoomId.value;
+      final detail = controller.detail.value;
+      final focus = controller.officialEditorFocusRequest.value;
+      final officialHostReady = controller.firstFrameRendered.value;
+      if (detail == null) return const SizedBox.shrink();
+      bool current() =>
+          controller.site.id == siteId &&
+          controller.roomId == roomId &&
+          !controller.isClosed;
+      return ApiDanmakuPanel(
+        key: ValueKey(fullscreenHost
+            ? 'api-editor-full:$siteId:$roomId:${detail.roomId}'
+            : 'api-editor:$siteId:$roomId:${detail.roomId}'),
+        siteId: siteId,
+        roomId: detail.roomId,
+        focusRequest: Platform.isAndroid && !fullscreenHost ? 0 : focus,
+        resolveLoginView: controller.resolveDanmakuLoginView,
+        isCurrent: current,
+        emoticons: () => controller.roomEmoticons,
+        roomUri: controller.officialEditorRoomUri,
+        confirmationRoomIds: [
+          detail.roomId,
+          if (detail.danmakuData is DouyinDanmakuArgs)
+            (detail.danmakuData as DouyinDanmakuArgs).roomId
         ],
+        searchEnvironment: const {'huya', 'douyin'}.contains(siteId)
+            ? controller.officialEditorEnvironment
+            : null,
+        onSelfNameDetected: (name) {
+          if (current()) controller.updateOfficialSelfName(name);
+        },
+        onIdentityDetected: (id, name) {
+          if (current()) controller.updateSelfIdentity(id, name);
+        },
+        onSendResult: Platform.isAndroid
+            ? (result) {
+                if (!result.sent && result.status != 'closed') {
+                  SmartDialog.showToast(result.message);
+                }
+              }
+            : null,
+        lazyOfficialHost: Platform.isAndroid,
+        isAndroidHost: Platform.isAndroid,
+        deferOfficialHost: true,
+        officialHostReady: Platform.isAndroid ? false : officialHostReady,
       );
     });
   }
 
   Widget buildOfficialChatArea(Widget messages) {
     final messageList = Builder(
-      builder: (context) => _useLightChatSurface(context)
-          ? ColoredBox(color: const Color(0xFFF5F7FA), child: messages)
-          : messages,
+      builder: (context) => ColoredBox(
+        color: ChatPanelPalette.of(context).surface,
+        child: messages,
+      ),
     );
-    if (!Platform.isWindows) return messageList;
+    if (!_supportsDanmakuComposer) return messageList;
     return Obx(() {
-      final siteId = controller.rxSite.value.id;
-      final roomId = controller.rxRoomId.value;
       final detail = controller.detail.value;
-      final focus = controller.officialEditorFocusRequest.value;
-      bool current() => controller.site.id == siteId && controller.roomId == roomId && !controller.isClosed;
       return Column(children: [
         Expanded(child: messageList),
-        if (detail != null) ApiDanmakuPanel(
-          key: ValueKey('api-editor:$siteId:$roomId:${detail.roomId}'),
-          siteId: siteId, roomId: detail.roomId, focusRequest: focus,
-          resolveLoginView: controller.resolveDanmakuLoginView,
-          isCurrent: current,
-          emoticons: () => controller.roomEmoticons,
-          roomUri: controller.officialEditorRoomUri,
-          confirmationRoomIds: [detail.roomId,
-            if(detail.danmakuData is DouyinDanmakuArgs)
-              (detail.danmakuData as DouyinDanmakuArgs).roomId],
-          searchEnvironment: const {'huya','douyin'}.contains(siteId) ? controller.officialEditorEnvironment : null,
-          onSelfNameDetected: (name) { if(current()) controller.updateOfficialSelfName(name); },
-          onIdentityDetected: (id,name) { if(current()) controller.updateSelfIdentity(id,name); },
-        ),
+        if (detail != null)
+          Builder(
+            builder: (context) {
+              final palette = ChatPanelPalette.of(context);
+              return DecoratedBox(
+                decoration: BoxDecoration(
+                  color: palette.composerBarSurface,
+                  border: Border(
+                    top: BorderSide(color: palette.divider),
+                  ),
+                ),
+                child: _buildApiDanmakuPanel(),
+              );
+            },
+          ),
       ]);
     });
   }
@@ -1037,7 +1247,7 @@ class LiveRoomPage extends StatelessWidget {
         return Stack(
           children: [
             RefreshIndicator(
-              onRefresh: FollowService.instance.loadData,
+              onRefresh: () => FollowService.instance.refreshManual(),
               child: ListView.builder(
                 itemCount: items.length,
                 itemBuilder: (_, i) {
@@ -1065,7 +1275,7 @@ class LiveRoomPage extends StatelessWidget {
                 child: Obx(
                   () => DesktopRefreshButton(
                     refreshing: FollowService.instance.updating.value,
-                    onPressed: FollowService.instance.loadData,
+                    onPressed: () => FollowService.instance.refreshManual(),
                   ),
                 ),
               ),
@@ -1285,5 +1495,84 @@ class LiveRoomPage extends StatelessWidget {
       return "${m.toString().padLeft(2, '0')}分钟${s.toString().padLeft(2, '0')}秒";
     }
     return "${s.toString().padLeft(2, '0')}秒";
+  }
+}
+
+class _InteractiveChatMessageTile extends StatelessWidget {
+  const _InteractiveChatMessageTile({
+    required this.onLongPress,
+    required this.onSecondaryTapUp,
+    required this.child,
+  });
+
+  final void Function(BuildContext context) onLongPress;
+  final void Function(BuildContext context, TapUpDetails details)
+      onSecondaryTapUp;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: () => onLongPress(context),
+      onSecondaryTapUp: (details) => onSecondaryTapUp(context, details),
+      child: child,
+    );
+  }
+}
+
+class _RoomCoverOverlay extends StatefulWidget {
+  const _RoomCoverOverlay({required this.controller});
+
+  final LiveRoomController controller;
+
+  @override
+  State<_RoomCoverOverlay> createState() => _RoomCoverOverlayState();
+}
+
+class _RoomCoverOverlayState extends State<_RoomCoverOverlay> {
+  bool _fadedOut = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Obx(() {
+      final cover = widget.controller.displayCover;
+      final showCover = cover.isNotEmpty &&
+          !widget.controller.firstFrameRendered.value &&
+          !widget.controller.hasPlayed.value &&
+          !widget.controller.roomOffline.value &&
+          !widget.controller.audioOnlyMode.value &&
+          !widget.controller.showControlsState.value;
+      if (showCover && _fadedOut) {
+        _fadedOut = false;
+      }
+      if (cover.isEmpty || (!showCover && _fadedOut)) {
+        return const SizedBox.shrink();
+      }
+      return Positioned.fill(
+        child: IgnorePointer(
+          child: AnimatedOpacity(
+            opacity: showCover ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 200),
+            onEnd: () {
+              if (!mounted) return;
+              final stillHidden = widget.controller.firstFrameRendered.value ||
+                  widget.controller.hasPlayed.value ||
+                  widget.controller.roomOffline.value ||
+                  widget.controller.audioOnlyMode.value ||
+                  widget.controller.showControlsState.value;
+              if (stillHidden && !_fadedOut) {
+                setState(() => _fadedOut = true);
+              }
+            },
+            child: NetImage(
+              cover,
+              fit: BoxFit.cover,
+              resizeToWidth: true,
+            ),
+          ),
+        ),
+      );
+    });
   }
 }

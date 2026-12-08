@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -16,7 +17,8 @@ class OtherSettingsPage extends GetView<OtherSettingsController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("其他设置"),
       ),
       body: ListView(
@@ -49,6 +51,31 @@ class OtherSettingsPage extends GetView<OtherSettingsController> {
                     ),
                   ),
                 ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
+            child: Text(
+              "存储与缓存",
+              style: Get.textTheme.titleSmall,
+            ),
+          ),
+          SettingsCard(
+            child: Obx(
+              () => ListTile(
+                contentPadding: AppStyle.edgeInsetsL12.copyWith(right: 8),
+                leading: const Icon(Remix.image_line),
+                title: const Text("图片磁盘缓存"),
+                subtitle: Text(
+                  "当前占用 ${controller.imageCacheSizeText.value}（上限 160 MB / 14 天）",
+                ),
+                trailing: TextButton(
+                  onPressed: controller.clearingImageCache.value
+                      ? null
+                      : controller.clearImageCache,
+                  child: Text(controller.clearingImageCache.value ? "清理中" : "清理"),
+                ),
               ),
             ),
           ),

@@ -17,12 +17,17 @@ class LiveRoomCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return RoomEntryWarmup(
+    return RepaintBoundary(
+      child: RoomEntryWarmup(
       source: site.liveSite,
       roomId: item.roomId,
       child: ShadowCard(
       onTap: () {
-        AppNavigator.toLiveRoomDetail(site: site, roomId: item.roomId);
+        AppNavigator.toLiveRoomDetail(
+          site: site,
+          roomId: item.roomId,
+          cover: item.cover,
+        );
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -96,11 +101,12 @@ class LiveRoomCard extends StatelessWidget {
             child: Text(
               item.userName,
               maxLines: 1,
-              style: const TextStyle(
-                  height: 1.4, fontSize: 12, color: Colors.grey),
+              style: TextStyle(
+                  height: 1.4, fontSize: 12, color: AppColors.secondaryText(context)),
             ),
           )
         ],
+      ),
       ),
       ),
     );

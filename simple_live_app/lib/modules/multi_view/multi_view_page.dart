@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -113,10 +114,10 @@ class _MultiViewPageState extends State<MultiViewPage> {
       },
       child: Obx(
         () => Scaffold(
-            backgroundColor: const Color(0xFF0E1014),
             appBar: controller.fullScreen.value
                 ? null
-                : AppBar(
+                : appTopBar(
+                    context,
                     title: const Text('多画面同屏'),
                     actions: [
                       SegmentedButton<int>(
@@ -165,6 +166,7 @@ class _MultiViewPageState extends State<MultiViewPage> {
                   ),
             body: Stack(
               children: [
+                const Positioned.fill(child: ColoredBox(color: Color(0xFF0E1014))),
                 Padding(
                   padding: const EdgeInsets.all(6),
                   child: controller.layoutCount.value == 2

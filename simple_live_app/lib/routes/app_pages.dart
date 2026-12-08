@@ -105,6 +105,7 @@ class AppPages {
           LiveRoomController(
             pSite: Get.arguments,
             pRoomId: Get.parameters["roomId"] ?? "",
+            pInitialCover: Get.parameters["cover"] ?? "",
           ),
           tag: Get.parameters["instance"],
         );

@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'dart:collection';
 import 'dart:io';
 
@@ -86,7 +87,8 @@ class SearchPage extends GetView<AppSearchController> {
   @override
   Widget build(BuildContext context) {
     final scaffold = Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         leading: Obx(
           () => IconButton(
             tooltip: controller.selectedSite.value == null ? '返回' : '选择平台',
@@ -183,6 +185,11 @@ class SearchPage extends GetView<AppSearchController> {
                           preferDesktopWeb: controller.preferDesktopWeb,
                         ),
                         initialUserScripts: UnmodifiableListView(userScripts),
+                        onPermissionRequest: (_, request) async =>
+                            PermissionResponse(
+                          resources: request.resources,
+                          action: PermissionResponseAction.DENY,
+                        ),
                         onWebViewCreated: (webViewController) {
                           if (!isCurrentView()) return;
                           controller.webViewController = webViewController;

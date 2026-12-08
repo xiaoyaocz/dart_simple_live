@@ -1,21 +1,25 @@
 import 'package:dio/dio.dart';
 
 import 'core_log.dart';
+import 'log_sanitizer.dart';
 
 class CustomInterceptor extends Interceptor {
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     options.extra["ts"] = DateTime.now().millisecondsSinceEpoch;
+    final safeUri = redactUri(options.uri);
     if (CoreLog.requestLogType == RequestLogType.all) {
+      final safeQuery = redactQueryParameters(options.queryParameters);
+      final safeHeaders = redactHeaders(options.headers);
       CoreLog.i(
         '''[HTTP Request] [${options.method}]
-Request URL：${options.uri}
-Request Query：${options.queryParameters}
+Request URL：$safeUri
+Request Query：$safeQuery
 Request Data：${options.data}
-Request Headers：${options.headers}''',
+Request Headers：$safeHeaders''',
       );
     } else if (CoreLog.requestLogType == RequestLogType.short) {
-      CoreLog.i("[HTTP Request] [${options.method}] ${options.uri}");
+      CoreLog.i("[HTTP Request] [${options.method}] $safeUri");
     }
 
     super.onRequest(options, handler);
@@ -23,23 +27,33 @@ Request Headers：${options.headers}''',
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    var time =
-        DateTime.now().millisecondsSinceEpoch - err.requestOptions.extra["ts"];
+    final startedAt = err.requestOptions.extra["ts"];
+    final time = startedAt is int
+        ? DateTime.now().millisecondsSinceEpoch - startedAt
+        : -1;
+    final safeUri = redactUri(err.requestOptions.uri);
+    final safeMsg = sanitizeLogText(err.message ?? '');
     if (CoreLog.requestLogType == RequestLogType.all) {
+      final safeQuery =
+          redactQueryParameters(err.requestOptions.queryParameters);
+      final safeReqHeaders = redactHeaders(err.requestOptions.headers);
+      final safeRespHeaders = err.response == null
+          ? null
+          : redactHeaders(err.response!.headers.map);
       CoreLog.e('''[HTTP Error] [${err.type}] [Time:${time}ms]
-${err.message}
+$safeMsg
 
 Request Method：${err.requestOptions.method}
 Response Code：${err.response?.statusCode}
-Request URL：${err.requestOptions.uri}
-Request Query：${err.requestOptions.queryParameters}
+Request URL：$safeUri
+Request Query：$safeQuery
 Request Data：${err.requestOptions.data}
-Request Headers：${err.requestOptions.headers}
-Response Headers：${err.response?.headers.map}
+Request Headers：$safeReqHeaders
+Response Headers：$safeRespHeaders
 Response Data：${err.response?.data}''', err.stackTrace);
     } else {
       CoreLog.e(
-        "[HTTP Error] [${err.type}] [Time:${time}ms]\n[${err.response?.statusCode}] ${err.requestOptions.uri}",
+        "[HTTP Error] [${err.type}] [Time:${time}ms]\n[${err.response?.statusCode}] $safeUri $safeMsg",
         err.stackTrace,
       );
     }
@@ -49,23 +63,30 @@ Response Data：${err.response?.data}''', err.stackTrace);
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
-    var time = DateTime.now().millisecondsSinceEpoch -
-        response.requestOptions.extra["ts"];
+    final startedAt = response.requestOptions.extra["ts"];
+    final time = startedAt is int
+        ? DateTime.now().millisecondsSinceEpoch - startedAt
+        : -1;
+    final safeUri = redactUri(response.requestOptions.uri);
     if (CoreLog.requestLogType == RequestLogType.all) {
+      final safeQuery =
+          redactQueryParameters(response.requestOptions.queryParameters);
+      final safeReqHeaders = redactHeaders(response.requestOptions.headers);
+      final safeRespHeaders = redactHeaders(response.headers.map);
       CoreLog.i(
         '''[HTTP Response] [time:${time}ms]
 Request Method：${response.requestOptions.method}
 Request Code：${response.statusCode}
-Request URL：${response.requestOptions.uri}
-Request Query：${response.requestOptions.queryParameters}
+Request URL：$safeUri
+Request Query：$safeQuery
 Request Data：${response.requestOptions.data}
-Request Headers：${response.requestOptions.headers}
-Response Headers：${response.headers.map}
+Request Headers：$safeReqHeaders
+Response Headers：$safeRespHeaders
 Response Data：${response.data}''',
       );
     } else if (CoreLog.requestLogType == RequestLogType.short) {
       CoreLog.i(
-        "[HTTP Response] [time:${time}ms] [${response.statusCode}] ${response.requestOptions.uri}",
+        "[HTTP Response] [time:${time}ms] [${response.statusCode}] $safeUri",
       );
     }
     super.onResponse(response, handler);

@@ -51,7 +51,7 @@ class CategoryListView extends StatelessWidget {
                         shrinkWrap: true,
                         padding: AppStyle.edgeInsetsV8,
                         physics: const NeverScrollableScrollPhysics(),
-                        crossAxisCount: MediaQuery.of(context).size.width ~/ 80,
+                        crossAxisCount: MediaQuery.sizeOf(context).width ~/ 80,
                         crossAxisSpacing: 8,
                         mainAxisSpacing: 8,
                         children: item.showAll.value

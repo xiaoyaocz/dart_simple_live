@@ -28,7 +28,8 @@ class AppErrorWidget extends StatelessWidget {
               Text(
                 "$errorMsg\r\n点击刷新",
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(
+                    fontSize: 12, color: AppColors.secondaryText(context)),
               ),
             ],
           ),

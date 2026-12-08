@@ -19,11 +19,59 @@ class StreamRouteProber {
     this.timeout = const Duration(milliseconds: 400),
     this.maxCandidates = 3,
     RouteProbeRequest? probeRequest,
-  }) : _probeRequest = probeRequest ?? _defaultProbeRequest;
+    this.onRttSample,
+    this.onProbeError,
+  }) : _probeRequest = probeRequest ?? _sharedProbeRequest;
+
+  static HttpClient? _sharedHttpClient;
+
+  static HttpClient _ensureSharedClient(Duration timeout) {
+    final existing = _sharedHttpClient;
+    if (existing != null) {
+      existing.connectionTimeout = timeout;
+      return existing;
+    }
+    final created = HttpClient()
+      ..connectionTimeout = timeout
+      ..idleTimeout = const Duration(seconds: 5);
+    _sharedHttpClient = created;
+    return created;
+  }
 
   final Duration timeout;
   final int maxCandidates;
   final RouteProbeRequest _probeRequest;
+  final void Function(Duration rtt)? onRttSample;
+  final void Function()? onProbeError;
+
+  /// Probes a single URL (e.g. shadow probe for Douyin backup route) within [timeout].
+  Future<bool> probeSingle(
+    String url, {
+    Map<String, String>? headers,
+    Duration timeout = const Duration(milliseconds: 500),
+  }) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    final watch = Stopwatch()..start();
+    try {
+      final status =
+          await _probeRequest(uri, headers, timeout).timeout(timeout);
+      watch.stop();
+      if (status != null && status >= 200 && status < 400) {
+        onRttSample?.call(watch.elapsed);
+        return true;
+      }
+      onProbeError?.call();
+      return false;
+    } catch (_) {
+      onProbeError?.call();
+      return false;
+    }
+  }
 
   /// 返回建议优先尝试的线路下标；不适合测速或超时则返回历史首选（通常为 0）。
   Future<int> selectFastest({
@@ -58,21 +106,28 @@ class StreamRouteProber {
           final status = await _probeRequest(uri, headers, timeout);
           watch.stop();
           if (status != null && status >= 200 && status < 400) {
-            if (recordHistory) routeHistory.success(
-              site,
-              quality,
-              url,
-              watch.elapsed > Duration.zero
-                  ? watch.elapsed
-                  : const Duration(milliseconds: 1),
-            );
+            onRttSample?.call(watch.elapsed);
+            if (recordHistory) {
+              routeHistory.success(
+                site,
+                quality,
+                url,
+                watch.elapsed > Duration.zero
+                    ? watch.elapsed
+                    : const Duration(milliseconds: 1),
+              );
+            }
             if (!winner.isCompleted) {
               winner.complete(index);
             }
-          } else if (recordHistory && status != null && status >= 400) {
-            routeHistory.failure(site, quality, url);
+          } else {
+            onProbeError?.call();
+            if (recordHistory && status != null && status >= 400) {
+              routeHistory.failure(site, quality, url);
+            }
           }
         } catch (_) {
+          onProbeError?.call();
           // 测速超时或网络异常不中断主起播链路
         } finally {
           remaining--;
@@ -136,31 +191,26 @@ class StreamRouteProber {
     return null;
   }
 
-  static Future<int?> _defaultProbeRequest(
+  static Future<int?> _sharedProbeRequest(
     Uri uri,
     Map<String, String>? headers,
     Duration timeout,
   ) async {
-    final client = HttpClient()
-      ..connectionTimeout = timeout
-      ..idleTimeout = timeout;
-    try {
-      final request = await client.getUrl(uri).timeout(timeout);
-      request.followRedirects = true;
-      request.maxRedirects = 3;
-      if (headers != null) {
-        headers.forEach((key, value) {
-          if (key.toLowerCase() != 'range') {
-            request.headers.set(key, value);
-          }
-        });
-      }
-      // 仅探测首字节/响应头，避免服务端持续推送直播流正文
-      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
-      final response = await request.close().timeout(timeout);
-      return response.statusCode;
-    } finally {
-      client.close(force: true);
+    final client = _ensureSharedClient(timeout);
+    final request = await client.getUrl(uri).timeout(timeout);
+    request.followRedirects = true;
+    request.maxRedirects = 3;
+    if (headers != null) {
+      headers.forEach((key, value) {
+        if (key.toLowerCase() != 'range') {
+          request.headers.set(key, value);
+        }
+      });
     }
+    // 仅探测首字节/响应头，避免服务端持续推送直播流正文
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+    final response = await request.close().timeout(timeout);
+    await response.drain<void>().catchError((Object _) {});
+    return response.statusCode;
   }
 }

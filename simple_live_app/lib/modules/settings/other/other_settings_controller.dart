@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -13,15 +14,43 @@ import 'package:simple_live_app/app/log.dart';
 import 'package:path/path.dart' as p;
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
+import 'package:simple_live_app/widgets/async_cached_network_image_provider.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
 class OtherSettingsController extends BaseController {
   RxList<LogFileModel> logFiles = <LogFileModel>[].obs;
+  final imageCacheSizeText = '计算中...'.obs;
+  final clearingImageCache = false.obs;
 
   @override
   void onInit() {
     loadLogFiles();
+    unawaited(loadImageCacheSize());
     super.onInit();
+  }
+
+  Future<void> loadImageCacheSize() async {
+    final bytes = await AsyncCachedNetworkImageProvider.computeDiskCacheSize();
+    imageCacheSizeText.value = Utils.parseFileSize(bytes);
+  }
+
+  Future<void> clearImageCache() async {
+    if (clearingImageCache.value) return;
+    clearingImageCache.value = true;
+    try {
+      final imageCache = PaintingBinding.instance.imageCache;
+      imageCache.clear();
+      imageCache.clearLiveImages();
+      final freed = await AsyncCachedNetworkImageProvider.clearDiskCache();
+      imageCacheSizeText.value = Utils.parseFileSize(0);
+      SmartDialog.showToast(
+        freed > 0
+            ? '已清理图片缓存（释放 ${Utils.parseFileSize(freed)}）'
+            : '已清理图片缓存',
+      );
+    } finally {
+      clearingImageCache.value = false;
+    }
   }
 
   void setLogEnable(e) {

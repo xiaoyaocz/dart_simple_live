@@ -14,25 +14,35 @@ class FilterButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
     return InkWell(
       borderRadius: AppStyle.radius24,
+      hoverColor: dark ? null : AppColors.lightHover,
       onTap: onTap,
       child: Container(
         padding: AppStyle.edgeInsetsH12.copyWith(top: 4, bottom: 4),
         decoration: BoxDecoration(
+          color: selected && !dark ? AppColors.lightSelected : null,
           border: Border.all(
               color: selected
-                  ? Theme.of(context).textTheme.bodyMedium!.color!
-                  : Colors.grey),
+                  ? (dark
+                      ? theme.textTheme.bodyMedium!.color!
+                      : AppColors.lightAccent)
+                  : dark
+                      ? Colors.grey
+                      : colors.outline),
           borderRadius: AppStyle.radius24,
         ),
         child: Text(
           text,
-          style: selected
-              ? Theme.of(context).textTheme.bodyMedium
-              : Theme.of(context).textTheme.bodyMedium!.copyWith(
-                    color: Colors.grey,
-                  ),
+          style: theme.textTheme.bodyMedium!.copyWith(
+            color: selected
+                ? (dark ? null : AppColors.lightText)
+                : AppColors.secondaryText(context),
+            fontWeight: selected && !dark ? FontWeight.w600 : null,
+          ),
         ),
       ),
     );

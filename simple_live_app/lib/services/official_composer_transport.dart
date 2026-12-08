@@ -38,6 +38,12 @@ class OfficialComposerTransport implements DanmakuSender {
   static const submit = r'''
 // Connecting is not a failed submission. Wait for the actual page, not the
 // Flutter status mirror; no draft edit or click is attempted during this wait.
+const nextTick = () => new Promise(resolve => {
+  let settled = false;
+  const finish = () => { if (!settled) { settled = true; resolve(); } };
+  try { requestAnimationFrame(finish); } catch (_) {}
+  setTimeout(finish, 50);
+});
 let editor;
 const deadline=performance.now()+12000;
 for (;;) {
@@ -54,25 +60,91 @@ for (;;) {
 }
 const input = editor.composerInput();
 if (!input?.isConnected || input.disabled || input.readOnly) return {status:'login',message:'请在搜索网页中登录当前平台'};
+const readDraft = () => editor.composerDraft ? editor.composerDraft() : (input.value ?? input.textContent ?? '');
 input.focus({preventScroll:true});
 if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) input.select();
 else {
   const range=document.createRange();range.selectNodeContents(input);
   const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
 }
-const bridge=window.flutter_inappwebview;
-if (!bridge?.callHandler || await bridge.callHandler(handler,{action:'edit'}) !== true) return {status:'rejected',message:'平台输入失败，本次未发送'};
-await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-if (!input.isConnected || (editor.composerDraft ? editor.composerDraft() : (input.value ?? input.textContent)) !== text) return {status:'rejected',message:'平台未接收完整草稿，本次未发送'};
+const domBridge = typeof useDomBridge !== 'undefined' && useDomBridge === true;
+if (domBridge) {
+  try {
+    if (document.execCommand) document.execCommand('insertText', false, text);
+  } catch (_) {}
+  if (readDraft() !== text) {
+    if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
+      const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      const prev = input.value;
+      if (setter) setter.call(input, text);
+      else input.value = text;
+      if (input._valueTracker && typeof input._valueTracker.setValue === 'function') {
+        input._valueTracker.setValue(prev);
+      }
+      try {
+        input.dispatchEvent(new InputEvent('input', {bubbles:true, composed:true, inputType:'insertText', data:text}));
+      } catch (_) {
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+      }
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+    } else {
+      try {
+        input.dispatchEvent(new InputEvent('beforeinput', {bubbles:true, cancelable:true, composed:true, inputType:'insertText', data:text}));
+      } catch (_) {}
+      if (readDraft() !== text) {
+        input.textContent = text;
+        try {
+          input.dispatchEvent(new InputEvent('input', {bubbles:true, composed:true, inputType:'insertText', data:text}));
+        } catch (_) {
+          input.dispatchEvent(new Event('input', {bubbles:true}));
+        }
+      }
+    }
+  }
+} else {
+  const bridge=window.flutter_inappwebview;
+  if (!bridge?.callHandler || await bridge.callHandler(handler,{action:'edit'}) !== true) return {status:'rejected',message:'平台输入失败，本次未发送'};
+}
+await nextTick();
+await nextTick();
+if (!input.isConnected || readDraft() !== text) return {status:'rejected',message:'平台未接收完整草稿，本次未发送'};
 const button=editor.composerButton();
 if (button?.disabled || button?.getAttribute('aria-disabled')==='true') return {status:'rejected',message:'平台暂不允许发言，请在搜索网页检查限制'};
 let submitted;
-if (button) {
-  const r=button.getBoundingClientRect();
-  const x=r.x+r.width/2,y=r.y+r.height/2;
-  if (!r.width || !r.height || x<0 || y<0 || x>=innerWidth || y>=innerHeight) return {status:'not_ready',message:'平台发送控件尚未就绪'};
-  submitted=await bridge.callHandler(handler,{action:'submit',x,y});
-} else submitted=await bridge.callHandler(handler,{action:'submit',enter:true});
+if (domBridge) {
+  if (button) {
+    for (const type of ['pointerdown', 'mousedown']) {
+      try {
+        button.dispatchEvent(type.startsWith('pointer')
+          ? new PointerEvent(type, {bubbles:true, cancelable:true})
+          : new MouseEvent(type, {bubbles:true, cancelable:true}));
+      } catch (_) {}
+    }
+    for (const type of ['pointerup', 'mouseup']) {
+      try {
+        button.dispatchEvent(type.startsWith('pointer')
+          ? new PointerEvent(type, {bubbles:true, cancelable:true})
+          : new MouseEvent(type, {bubbles:true, cancelable:true}));
+      } catch (_) {}
+    }
+    button.click();
+    submitted = true;
+  } else {
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      input.dispatchEvent(new KeyboardEvent(type, {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true, cancelable:true}));
+    }
+    submitted = true;
+  }
+} else {
+  const bridge=window.flutter_inappwebview;
+  if (button) {
+    const r=button.getBoundingClientRect();
+    const x=r.x+r.width/2,y=r.y+r.height/2;
+    if (!r.width || !r.height || x<0 || y<0 || x>=innerWidth || y>=innerHeight) return {status:'not_ready',message:'平台发送控件尚未就绪'};
+    submitted=await bridge.callHandler(handler,{action:'submit',x,y});
+  } else submitted=await bridge.callHandler(handler,{action:'submit',enter:true});
+}
 return submitted===true ? {status:'submitted'} : {status:'unknown',message:'平台提交结果未确认，请先查看聊天'};
 ''';
 }

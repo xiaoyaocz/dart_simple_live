@@ -30,12 +30,6 @@ final class StaticDanmakuPainter extends CustomPainter {
     for (var item in danmakuItems) {
       item
         ..drawTick ??= tick
-        ..drawParagraphIfNeeded(
-          fontSize,
-          fontWeight,
-          strokeWidth,
-          devicePixelRatio,
-        )
         ..xPosition = (size.width - item.width) / 2;
 
       BaseDanmakuPainter.paintImg(

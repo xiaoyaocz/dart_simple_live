@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:logger/logger.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:simple_live_app/app/utils.dart';
+import 'package:simple_live_core/simple_live_core.dart';
 
 class Log {
   static LogFileWriter? logFileWriter;
@@ -28,7 +29,7 @@ class Log {
   }
 
   static void writeLog(content, [Level level = Level.info]) {
-    final text = content.toString();
+    final text = sanitizeLogText(content.toString());
     logFileWriter?.write(
       "[${level.name.toUpperCase()}] $_currentTime：$text",
       dedupeKey: "${level.name}:$text",
@@ -41,11 +42,15 @@ class Log {
     if (kReleaseMode) {
       return;
     }
-    if (content.contains("请求响应")) {
-      content = content.split("\n").join('\n💡 ');
+    var safeContent = sanitizeLogText(content);
+    if (safeContent.contains("请求响应")) {
+      safeContent = safeContent.split("\n").join('\n💡 ');
     }
     try {
-      debugLogs.insert(0, DebugLogModel(DateTime.now(), content, color: color));
+      debugLogs.insert(
+        0,
+        DebugLogModel(DateTime.now(), safeContent, color: color),
+      );
     } catch (e) {
       if (kDebugMode) {
         print(e);

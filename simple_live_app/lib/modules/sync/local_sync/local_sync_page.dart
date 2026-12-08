@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -14,7 +15,8 @@ class LocalSyncPage extends GetView<LocalSyncController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text('局域网数据同步'),
         actions: [
           TextButton.icon(
@@ -111,11 +113,11 @@ class LocalSyncPage extends GetView<LocalSyncController> {
             ),
           ),
           AppStyle.vGap12,
-          const Text(
+          Text(
             "如果无法扫描到设备，请手动输入地址",
             textAlign: TextAlign.center,
             style: TextStyle(
-              color: Colors.grey,
+              color: AppColors.secondaryText(context),
               fontSize: 14,
             ),
           ),

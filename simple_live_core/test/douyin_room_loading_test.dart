@@ -177,6 +177,51 @@ void main() {
     );
   });
 
+  test('接口卡住时直接读取房间页，并取消仍在等待的接口请求', () async {
+    final apiStarted = Completer<void>();
+    CancelToken? apiCancel;
+    var visitorHeadRequests = 0;
+    HttpClient.instance.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) async {
+        if (options.uri.path == '/webcast/room/web/enter/') {
+          apiCancel = options.cancelToken;
+          apiStarted.complete();
+          final cancelled = await apiCancel!.whenCancel;
+          handler.reject(cancelled);
+          return;
+        }
+        if (options.method == 'HEAD') visitorHeadRequests++;
+        handler.resolve(response(options, roomPage(roomState)));
+      },
+    ));
+    final site = DouyinSite()..apiDetailBudget = const Duration(seconds: 5);
+    final pending = site.getRoomDetail(roomId: '123');
+    await apiStarted.future;
+    final detail = await pending.timeout(const Duration(seconds: 3));
+    expect(detail.status, isTrue);
+    expect(site.takeLastDetailTrace('123')?.source, 'html');
+    expect(visitorHeadRequests, 0);
+    expect(apiCancel?.isCancelled, isTrue);
+  });
+
+  test('轻量状态接口连接失败时从有效房间页更新关注状态', () async {
+    HttpClient.instance.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) {
+        if (options.uri.path == '/webcast/room/web/enter/') {
+          handler.reject(DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+          ));
+          return;
+        }
+        handler.resolve(response(options, roomPage(roomState)));
+      },
+    ));
+    final status = await DouyinSite().getFollowStatus(roomId: '123');
+    expect(status.isLive, isTrue);
+    expect(status.title, '测试直播');
+  });
+
   test('明确的请求错误不重复整个房间加载流程', () async {
     final site = _PermanentFailureSite();
     await expectLater(

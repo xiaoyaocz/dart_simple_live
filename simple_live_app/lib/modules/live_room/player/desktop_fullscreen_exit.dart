@@ -5,7 +5,7 @@ import 'package:get/get.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/multi_view/multi_view_controller.dart';
 import 'package:simple_live_app/routes/route_path.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:simple_live_app/services/desktop_window_mode.dart';
 
 /// 桌面端通过鼠标后侧键或 Esc 退出播放器全屏/小窗时，统一走对应控制器的退出路径，
 /// 确保布局切换、状态同步、弹幕重挂与窗口恢复与单击退出全屏按钮完全一致。
@@ -28,8 +28,8 @@ Future<bool> exitDesktopPlayerFullScreen({
   final routePath = routeUri?.path ?? route.split('?').first;
   final params = parameters ?? Get.parameters;
 
-  final queryFullScreen = isWindowFullScreen ?? windowManager.isFullScreen;
-  final applyFullScreen = setWindowFullScreen ?? windowManager.setFullScreen;
+  final queryFullScreen = isWindowFullScreen ?? DesktopWindowMode.isFullScreen;
+  final applyFullScreen = setWindowFullScreen ?? DesktopWindowMode.setFullScreen;
 
   LiveRoomController? findLiveRoomController() {
     if (routePath != RoutePath.kLiveRoomDetail) return null;

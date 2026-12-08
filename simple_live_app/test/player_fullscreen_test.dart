@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -144,6 +145,11 @@ void main() {
   const channel = MethodChannel('window_manager');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  const chrome = MethodChannel('simple_live/window_chrome');
+  void mockWindow(Future<Object?> Function(MethodCall)? handler) {
+    messenger.setMockMethodCallHandler(channel, handler);
+    if (Platform.isWindows) messenger.setMockMethodCallHandler(chrome, handler);
+  }
   late List<String> calls;
   var maximized = false;
   var nativeFullscreen = false;
@@ -153,7 +159,7 @@ void main() {
     calls = [];
     maximized = false;
     nativeFullscreen = false;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWindow((call) async {
       calls.add(call.method);
       if (call.method == 'isFullScreen') return nativeFullscreen;
       if (call.method == 'setFullScreen') {
@@ -168,12 +174,12 @@ void main() {
 
   tearDown(() {
     Get.reset();
-    messenger.setMockMethodCallHandler(channel, null);
+    mockWindow(null);
   });
 
   test('切换查询异常后释放锁，后续双击仍能切换', () async {
     var fail = true;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWindow((call) async {
       if (call.method == 'isFullScreen') {
         if (fail) throw PlatformException(code: 'query-failed');
         return nativeFullscreen;
@@ -196,7 +202,7 @@ void main() {
   test('查询尚未完成时连续双击不会交叉发出全屏请求', () async {
     final queried = Completer<void>();
     var requests = 0;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWindow((call) async {
       if (call.method == 'isFullScreen') {
         await queried.future;
         return nativeFullscreen;
@@ -236,7 +242,7 @@ void main() {
     var sizes = 0;
     maximized = true;
     nativeFullscreen = true;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWindow((call) async {
       if (call.method == 'isFullScreen') return nativeFullscreen;
       if (call.method == 'setFullScreen') {
         nativeFullscreen = (call.arguments as Map)['isFullScreen'] as bool;
@@ -266,7 +272,7 @@ void main() {
     final gate = Completer<void>();
     var resizes = 0;
     var fullscreenRequests = 0;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWindow((call) async {
       if (call.method == 'isFullScreen') return false;
       if (call.method == 'isMaximized') return false;
       if (call.method == 'setFullScreen') fullscreenRequests++;
@@ -289,7 +295,7 @@ void main() {
 
   test('Windows 调整窗口尺寸前准备全屏布局', () async {
     final fullscreenComplete = Completer<void>();
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWindow((call) async {
       if (call.method == 'isMaximized') return false;
       if (call.method == 'isFullScreen') return nativeFullscreen;
       if (call.method == 'setFullScreen') {
@@ -311,7 +317,7 @@ void main() {
 
   test('Windows 调整窗口尺寸前准备原窗口布局', () async {
     final fullscreenComplete = Completer<void>();
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWindow((call) async {
       if (call.method == 'isFullScreen') return nativeFullscreen;
       if (call.method == 'setFullScreen') {
         await fullscreenComplete.future;
@@ -335,7 +341,7 @@ void main() {
   for (final entering in [true, false]) {
     test('Windows ${entering ? "进入" : "退出"}全屏失败时恢复布局并允许重试', () async {
       var fail = true;
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockWindow((call) async {
         if (call.method == 'isMaximized') return false;
         if (call.method == 'isFullScreen') return nativeFullscreen;
         if (call.method == 'setFullScreen' && fail) {
@@ -427,7 +433,9 @@ void main() {
     expect(controller.smallWindowState.value, isFalse);
     expect(controller.fullScreenState.value, isFalse);
     expect(controller.lockControlsState.value, isFalse);
-    expect(calls, ['setTitleBarStyle', 'setAlwaysOnTop']);
+    expect(calls, Platform.isWindows
+        ? ['setAlwaysOnTop', 'setCompact']
+        : ['setTitleBarStyle', 'setAlwaysOnTop']);
   });
 
   testWidgets('桌面端带参数直播间路由下，后侧键退出全屏与单击退出全屏状态、布局和窗口调用完全一致',
@@ -613,13 +621,15 @@ void main() {
     expect(room.smallWindowState.value, isFalse);
     expect(room.fullScreenState.value, isFalse);
     expect(room.lockControlsState.value, isFalse);
-    expect(calls, ['setTitleBarStyle', 'setAlwaysOnTop']);
+    expect(calls, Platform.isWindows
+        ? ['setAlwaysOnTop', 'setCompact']
+        : ['setTitleBarStyle', 'setAlwaysOnTop']);
   });
 
   test('全屏退出进行中再次触发后侧键不重复调用系统全屏且拦截返回', () async {
     final gate = Completer<void>();
     var setFullScreenCalls = 0;
-    messenger.setMockMethodCallHandler(channel, (call) async {
+    mockWindow((call) async {
       calls.add(call.method);
       if (call.method == 'isFullScreen') return nativeFullscreen;
       if (call.method == 'setFullScreen') {

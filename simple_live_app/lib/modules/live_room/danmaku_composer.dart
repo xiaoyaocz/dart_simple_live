@@ -1,8 +1,10 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'dart:math' as math;
 import 'package:simple_live_app/services/room_emoticons.dart';
+import 'package:simple_live_app/widgets/live_message_content.dart';
 import 'danmaku_emoticon_panel.dart';
 
 /// Inline and floating composers share the room's draft, not their focus nodes.
@@ -137,8 +139,15 @@ class _DanmakuComposerState extends State<DanmakuComposer> {
     final anchor = anchorContext.findRenderObject()! as RenderBox;
     final rect =
         anchor.localToGlobal(Offset.zero, ancestor: overlay) & anchor.size;
+    final availableAbove =
+        rect.top - MediaQuery.paddingOf(context).top - 16;
     final width = math.min(448.0, overlay.size.width - 16);
-    final height = math.min(320.0, overlay.size.height - 32);
+    final height = math.min(
+      320.0,
+      availableAbove >= 160
+          ? availableAbove
+          : math.max(120.0, overlay.size.height - 32),
+    );
     final left = (rect.right - width)
         .clamp(8.0, math.max(8.0, overlay.size.width - width - 8))
         .toDouble();
@@ -176,11 +185,13 @@ class _DanmakuComposerState extends State<DanmakuComposer> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ChatPanelPalette.of(context);
     final editor = Padding(
       padding: const EdgeInsets.all(8),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          color: palette.composerFieldSurface,
+          border: Border.all(color: palette.bubbleBorder),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(children: [
@@ -188,26 +199,30 @@ class _DanmakuComposerState extends State<DanmakuComposer> {
               child: TextField(
             controller: widget.draft, focusNode: focus,
             autofocus: widget.autofocus,
+            style: TextStyle(color: palette.body),
             textInputAction: TextInputAction.send,
             // EditableText's default completion clears IME composing before
             // onSubmitted. Preserve it so accepting a Chinese candidate cannot send.
             onEditingComplete: () {},
             onSubmitted: (_) => submit(),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: '与大家互动一下…',
+              hintStyle: TextStyle(color: palette.systemNotice),
               border: InputBorder.none,
               contentPadding:
-                  EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             ),
           )),
           Builder(
               builder: (anchorContext) => IconButton(
                   tooltip: '表情',
+                  color: palette.tabUnselected,
                   padding: EdgeInsets.zero,
                   onPressed: () => openEmoticons(anchorContext),
                   icon: const Icon(Icons.sentiment_satisfied_alt, size: 20))),
           IconButton(
             tooltip: '发送弹幕（Enter）',
+            color: palette.tabUnselected,
             onPressed: busy ? null : submit,
             visualDensity: VisualDensity.compact,
             icon: busy
@@ -255,7 +270,10 @@ Future<void> showDanmakuComposer(
         },
         child: Dialog(
           alignment: Alignment.bottomCenter,
-          insetPadding: const EdgeInsets.fromLTRB(24, 24, 24, 48),
+          insetPadding: Platform.isAndroid &&
+                  MediaQuery.sizeOf(dialogContext).height < 500
+              ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
+              : const EdgeInsets.fromLTRB(24, 24, 24, 48),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
             child: DanmakuComposer(

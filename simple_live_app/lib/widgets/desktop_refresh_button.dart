@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:simple_live_app/app/app_style.dart';
+import 'package:simple_live_app/widgets/rotating_refresh_button.dart';
 
 class DesktopRefreshButton extends StatelessWidget {
   final bool refreshing;
@@ -9,33 +10,29 @@ class DesktopRefreshButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
         borderRadius: AppStyle.radius48,
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withAlpha(50),
+            color: isDark
+                ? Colors.grey.withAlpha(50)
+                : AppColors.lightText.withAlpha(18),
             blurRadius: 4,
           ),
         ],
       ),
       width: 40,
       height: 40,
-      child: refreshing
-          ? const Center(
-              child: SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                ),
-              ),
-            )
-          : IconButton(
-              onPressed: onPressed,
-              icon: const Icon(Icons.refresh),
-            ),
+      child: RotatingRefreshButton(
+        refreshing: refreshing,
+        iconSize: 20,
+        padding: EdgeInsets.zero,
+        tooltip: '刷新关注列表',
+        onPressed: onPressed,
+      ),
     );
   }
 }

@@ -2,9 +2,122 @@ import 'dart:math' as math;
 
 import 'package:media_kit/media_kit.dart';
 
+class WindowsVideoProfileDecision {
+  const WindowsVideoProfileDecision({
+    required this.enableSuperResolution,
+    required this.scaleFilter,
+    required this.enableDeband,
+    this.enableHdrComputePeak = true,
+  });
+
+  final bool enableSuperResolution;
+  final String scaleFilter;
+  final bool enableDeband;
+  final bool enableHdrComputePeak;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WindowsVideoProfileDecision &&
+          runtimeType == other.runtimeType &&
+          enableSuperResolution == other.enableSuperResolution &&
+          scaleFilter == other.scaleFilter &&
+          enableDeband == other.enableDeband &&
+          enableHdrComputePeak == other.enableHdrComputePeak;
+
+  @override
+  int get hashCode => Object.hash(
+        enableSuperResolution,
+        scaleFilter,
+        enableDeband,
+        enableHdrComputePeak,
+      );
+
+  @override
+  String toString() =>
+      'WindowsVideoProfileDecision(sr=$enableSuperResolution, scale=$scaleFilter, deband=$enableDeband, hdrPeak=$enableHdrComputePeak)';
+}
+
 /// Shared Windows high-quality video/audio defaults and physical FBO sizing.
 class WindowsVideoQuality {
+  /// Disables FSRCNNX when source already matches >=90% of target output width,
+  /// steps down primary scaler to spline36 at >=1440p, and sheds heavy shaders on drops.
+  static WindowsVideoProfileDecision decideVideoProfile({
+    required int sourceWidth,
+    required int sourceHeight,
+    required int outputWidth,
+    required int outputHeight,
+    required bool superResolutionPreference,
+    bool dropDegraded = false,
+  }) {
+    final highResOutput = outputHeight >= 1440 || outputWidth >= 2560;
+    final scaleFilter = highResOutput ? 'spline36' : 'ewa_lanczossharp';
+    if (dropDegraded) {
+      return const WindowsVideoProfileDecision(
+        enableSuperResolution: false,
+        scaleFilter: 'bilinear',
+        enableDeband: false,
+        enableHdrComputePeak: false,
+      );
+    }
+    final hasDimensions = sourceWidth > 0 && outputWidth > 0;
+    final needsUpscale = !hasDimensions || sourceWidth < outputWidth * 0.9;
+    return WindowsVideoProfileDecision(
+      enableSuperResolution: superResolutionPreference && needsUpscale,
+      scaleFilter: scaleFilter,
+      enableDeband: true,
+      enableHdrComputePeak: true,
+    );
+  }
+
+  static Future<void> applyProfileDecision(
+    NativePlayer native,
+    WindowsVideoProfileDecision decision, {
+    Future<String?>? shaderPath,
+    bool Function()? isCancelled,
+  }) async {
+    await native.setProperty('scale', decision.scaleFilter);
+    await native.setProperty('deband', decision.enableDeband ? 'yes' : 'no');
+    await native.setProperty(
+      'hdr-compute-peak',
+      decision.enableHdrComputePeak ? 'yes' : 'no',
+    );
+    if (!decision.enableSuperResolution) {
+      await native.setProperty('glsl-shaders', '');
+      return;
+    }
+    if (shaderPath == null) {
+      await native.setProperty('glsl-shaders', '');
+      return;
+    }
+    final path = await shaderPath;
+    if (isCancelled?.call() ?? false) return;
+    await native.setProperty(
+      'glsl-shaders',
+      (path != null && path.isNotEmpty) ? path : '',
+    );
+  }
+  static const String coexistenceVolumeGainDb = '-6';
+  static const String coexistenceAudioFilter =
+      'lavfi=[alimiter=limit=0.891:attack=5:release=50:level=disabled]';
+
+  static Future<void> applyAudioCoexistence(
+    NativePlayer native, {
+    required bool enabled,
+  }) async {
+    await native.setProperty('audio-exclusive', 'no');
+    await native.setProperty(
+      'volume-gain',
+      enabled ? coexistenceVolumeGainDb : '0',
+    );
+    await native.setProperty(
+      'af',
+      enabled ? coexistenceAudioFilter : '',
+    );
+  }
+
   static const Map<String, String> baseProperties = <String, String>{
+    'audio-exclusive': 'no',
     'audio-buffer': '0.5',
     'audio-resample-cutoff': '0.96',
     'scale': 'ewa_lanczossharp',

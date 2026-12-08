@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:remixicon/remixicon.dart';
@@ -13,7 +14,8 @@ class RemoteSyncRoomPage extends GetView<RemoteSyncRoomController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("数据同步"),
         actions: [
           Padding(
@@ -205,13 +207,19 @@ class RemoteSyncRoomPage extends GetView<RemoteSyncRoomController> {
                                     margin: AppStyle.edgeInsetsL4,
                                     padding: AppStyle.edgeInsetsH4,
                                     decoration: BoxDecoration(
-                                      border: Border.all(color: Colors.blue),
+                                      border: Border.all(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                      ),
                                       borderRadius: BorderRadius.circular(4),
                                     ),
-                                    child: const Text(
+                                    child: Text(
                                       "创建者",
                                       style: TextStyle(
-                                        color: Colors.blue,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
                                         fontSize: 12,
                                       ),
                                     ),

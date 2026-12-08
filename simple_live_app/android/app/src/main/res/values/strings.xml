@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_follow_short">我的关注</string>
+    <string name="shortcut_follow_long">查看关注的直播</string>
+    <string name="shortcut_search_short">搜索直播</string>
+    <string name="shortcut_search_long">搜索主播或房间</string>
+    <string name="shortcut_history_short">观看历史</string>
+    <string name="shortcut_history_long">打开最近观看记录</string>
+</resources>

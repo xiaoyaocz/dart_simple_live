@@ -182,6 +182,9 @@ void main() {
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const chrome = MethodChannel('simple_live/window_chrome');
+    messenger.setMockMethodCallHandler(chrome, (_) async => false);
+    addTearDown(() => messenger.setMockMethodCallHandler(chrome, null));
     await mount(tester);
     final bar = tester.getRect(find.byType(AppBar));
     final blank = Offset(bar.left + 150, bar.center.dy);

@@ -269,7 +269,7 @@ class Utils {
                         ),
                         Divider(
                           height: 1,
-                          color: Colors.grey.withAlpha(25),
+                          color: theme.dividerColor,
                         ),
                         Expanded(child: child),
                       ],
@@ -335,9 +335,9 @@ class Utils {
                           Color.fromARGB(166, 15, 20, 29),
                           Color.fromARGB(202, 10, 14, 22),
                         ]
-                      : const [
-                          Color.fromARGB(206, 248, 250, 254),
-                          Color.fromARGB(228, 240, 244, 250),
+                      : [
+                          AppColors.lightSurface.withAlpha(242),
+                          AppColors.lightCanvas.withAlpha(246),
                         ],
                 ),
                 borderRadius: panelRadius,
@@ -354,9 +354,9 @@ class Utils {
                             Colors.white.withAlpha(6),
                           ]
                         : [
-                            Colors.white.withAlpha(90),
+                            AppColors.lightSurface.withAlpha(56),
                             Colors.transparent,
-                            Colors.white.withAlpha(30),
+                            AppColors.lightHover.withAlpha(28),
                           ],
                     stops: const [0.0, 0.36, 1.0],
                   ),
@@ -368,7 +368,7 @@ class Utils {
                     border: Border.all(
                       color: isDark
                           ? Colors.white.withAlpha(46)
-                          : Colors.white.withAlpha(170),
+                          : AppColors.lightDivider,
                       width: 0.9,
                     ),
                     borderRadius: panelRadius,

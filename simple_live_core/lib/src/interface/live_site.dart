@@ -70,6 +70,10 @@ class LiveSite {
   Future<LiveRoomDetail> refreshRoomDetail({required String roomId}) =>
       getRoomDetail(roomId: roomId);
 
+  /// 延迟获取独立弹幕鉴权数据（默认直接复用详情内已有字段），避免阻塞视频开流。
+  Future<dynamic> resolveDanmakuData(LiveRoomDetail detail) async =>
+      detail.danmakuData;
+
   /// 预取该房间后续要用的接口数据。
   ///
   /// 只依赖 roomId 的请求可以在进房时先发，和房间详情叠在一起等。

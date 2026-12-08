@@ -28,12 +28,6 @@ final class ScrollDanmakuPainter extends BaseDanmakuPainter {
 
   @override
   void paintDanmaku(ui.Canvas canvas, ui.Size size, DanmakuItem item) {
-    item.drawParagraphIfNeeded(
-      fontSize,
-      fontWeight,
-      strokeWidth,
-      devicePixelRatio,
-    );
     if (!item.suspend) {
       final startPosition = size.width;
       final endPosition = -item.width;

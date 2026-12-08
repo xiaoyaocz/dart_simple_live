@@ -368,7 +368,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       var nativeFullscreen = false;
       var requests = 0;
-      const channel = MethodChannel('window_manager');
+      const channel = MethodChannel('simple_live/window_chrome');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {

@@ -11,10 +11,12 @@ import 'package:remixicon/remixicon.dart';
 import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/utils.dart';
+import 'package:simple_live_app/modules/live_room/chat_message_widget_cache.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/fullscreen_follow_panel.dart';
 import 'package:simple_live_app/modules/live_room/player/volume_step.dart';
 import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
+import 'package:simple_live_app/widgets/live_message_content.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:simple_live_app/widgets/superchat_card.dart';
 import 'dart:async';
@@ -335,6 +337,11 @@ Widget buildFullControls(
 ) {
   var padding = MediaQuery.paddingOf(videoState.context);
   GlobalKey volumeButtonkey = GlobalKey();
+  void composeDanmaku() {
+    controller.triggerMobileHaptic();
+    controller.openDanmakuComposer();
+  }
+
   return playerWindowDragArea(
     child: Stack(
       children: [
@@ -354,6 +361,12 @@ Widget buildFullControls(
             ),
           ),
         ),
+        if (Platform.isAndroid || Platform.isIOS)
+          _VerticalFullscreenChatOverlay(
+            controller: controller,
+            padding: padding,
+            screenWidth: MediaQuery.sizeOf(videoState.context).width,
+          ),
 
         Center(
           child: // 中间
@@ -376,18 +389,19 @@ Widget buildFullControls(
               if (controller.lockControlsState.value) {
                 return;
               }
+              controller.triggerMobileHaptic(light: false);
               showFollowUser(controller);
             },
-            // Mobile brightness/volume drags otherwise steal mouse double taps
-            // as soon as the cursor moves a few pixels while pressed.
-            onVerticalDragStart: Platform.isAndroid || Platform.isIOS
-                ? controller.onVerticalDragStart
+            // Mobile brightness/volume and pinch-to-fit share one Scale detector;
+            // Flutter forbids combining onVerticalDrag* with onScale*.
+            onScaleStart: Platform.isAndroid || Platform.isIOS
+                ? controller.onMobileScaleStart
                 : null,
-            onVerticalDragUpdate: Platform.isAndroid || Platform.isIOS
-                ? controller.onVerticalDragUpdate
+            onScaleUpdate: Platform.isAndroid || Platform.isIOS
+                ? controller.onMobileScaleUpdate
                 : null,
-            onVerticalDragEnd: Platform.isAndroid || Platform.isIOS
-                ? controller.onVerticalDragEnd
+            onScaleEnd: Platform.isAndroid || Platform.isIOS
+                ? controller.onMobileScaleEnd
                 : null,
             child: MouseRegion(
               onHover: (PointerHoverEvent event) {
@@ -465,9 +479,42 @@ Widget buildFullControls(
                     ),
                   ),
                   AppStyle.hGap12,
+                  if (Platform.isAndroid)
+                    Builder(
+                      builder: (context) =>
+                          MediaQuery.sizeOf(context).width < 520
+                              ? FullscreenDanmakuComposeButton(
+                                  compact: true,
+                                  onPressed: composeDanmaku,
+                                )
+                              : const SizedBox.shrink(),
+                    ),
+                  if (Platform.isAndroid || Platform.isIOS)
+                    Obx(
+                      () => Visibility(
+                        visible: controller.isVertical.value,
+                        child: IconButton(
+                          tooltip: controller.verticalFullscreenChatVisible.value
+                              ? "隐藏悬浮聊天"
+                              : "显示悬浮聊天",
+                          onPressed: () {
+                            controller.triggerMobileHaptic();
+                            controller.verticalFullscreenChatVisible.toggle();
+                          },
+                          icon: Icon(
+                            controller.verticalFullscreenChatVisible.value
+                                ? Icons.chat_bubble_outline_rounded
+                                : Icons.comments_disabled_outlined,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ),
                   IconButton(
                     tooltip: controller.audioOnlyMode.value ? "退出纯音频" : "纯音频听播",
                     onPressed: () {
+                      controller.triggerMobileHaptic();
                       controller.toggleAudioOnlyMode();
                     },
                     icon: Icon(
@@ -568,8 +615,11 @@ Widget buildFullControls(
                   Offstage(
                     offstage: controller.showDanmakuState.value,
                     child: IconButton(
-                      onPressed: () => controller.showDanmakuState.value =
-                          !controller.showDanmakuState.value,
+                      onPressed: () {
+                        controller.triggerMobileHaptic();
+                        controller.showDanmakuState.value =
+                            !controller.showDanmakuState.value;
+                      },
                       icon: const ImageIcon(
                         AssetImage('assets/icons/icon_danmaku_open.png'),
                         size: 24,
@@ -580,8 +630,11 @@ Widget buildFullControls(
                   Offstage(
                     offstage: !controller.showDanmakuState.value,
                     child: IconButton(
-                      onPressed: () => controller.showDanmakuState.value =
-                          !controller.showDanmakuState.value,
+                      onPressed: () {
+                        controller.triggerMobileHaptic();
+                        controller.showDanmakuState.value =
+                            !controller.showDanmakuState.value;
+                      },
                       icon: const ImageIcon(
                         AssetImage('assets/icons/icon_danmaku_close.png'),
                         size: 24,
@@ -599,17 +652,36 @@ Widget buildFullControls(
                       color: Colors.white,
                     ),
                   ),
-                  Obx(
-                    () => Padding(
-                      padding: const EdgeInsets.only(left: 8.0),
-                      child: Text(
-                        controller.liveDuration.value,
-                        style:
-                            const TextStyle(fontSize: 14, color: Colors.white),
+                  RepaintBoundary(
+                    child: Obx(
+                      () => Padding(
+                        padding: const EdgeInsets.only(left: 8.0),
+                        child: Text(
+                          controller.liveDuration.value,
+                          style: const TextStyle(
+                              fontSize: 14, color: Colors.white),
+                        ),
                       ),
                     ),
                   ),
-                  const Expanded(child: Center()),
+                  Expanded(
+                    child: Platform.isAndroid
+                        ? LayoutBuilder(
+                            builder: (context, constraints) {
+                              if (MediaQuery.sizeOf(context).width < 520 ||
+                                  constraints.maxWidth < 36) {
+                                return const SizedBox.shrink();
+                              }
+                              return Center(
+                                child: FullscreenDanmakuComposeButton(
+                                  compact: constraints.maxWidth < 132,
+                                  onPressed: composeDanmaku,
+                                ),
+                              );
+                            },
+                          )
+                        : const Center(),
+                  ),
                   Visibility(
                     visible: !Platform.isAndroid && !Platform.isIOS,
                     child: Listener(
@@ -698,16 +770,10 @@ Widget buildFullControls(
           () => Offstage(
             offstage: !controller.showGestureTip.value,
             child: Center(
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade900,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  controller.gestureTipText.value,
-                  style: const TextStyle(fontSize: 18, color: Colors.white),
-                ),
+              child: PlayerGestureHud(
+                text: controller.gestureTipText.value,
+                icon: controller.gestureTipIcon.value,
+                progress: controller.gestureTipProgress.value,
               ),
             ),
           ),
@@ -788,16 +854,21 @@ Widget buildControls(
         child: GestureDetector(
           onTap: controller.onTap,
           onDoubleTap: controller.onDoubleTap,
-          onVerticalDragStart: Platform.isAndroid || Platform.isIOS
-              ? controller.onVerticalDragStart
+          onScaleStart: Platform.isAndroid || Platform.isIOS
+              ? controller.onMobileScaleStart
               : null,
-          onVerticalDragUpdate: Platform.isAndroid || Platform.isIOS
-              ? controller.onVerticalDragUpdate
+          onScaleUpdate: Platform.isAndroid || Platform.isIOS
+              ? controller.onMobileScaleUpdate
               : null,
-          onVerticalDragEnd: Platform.isAndroid || Platform.isIOS
-              ? controller.onVerticalDragEnd
+          onScaleEnd: Platform.isAndroid || Platform.isIOS
+              ? controller.onMobileScaleEnd
               : null,
-          //onLongPress: controller.showDebugInfo,
+          onLongPressStart: Platform.isAndroid || Platform.isIOS
+              ? controller.onMobileLongPressStart
+              : null,
+          onLongPressEnd: Platform.isAndroid || Platform.isIOS
+              ? controller.onMobileLongPressEnd
+              : null,
           child: MouseRegion(
             onEnter: controller.onEnter,
             child: Container(
@@ -839,8 +910,11 @@ Widget buildControls(
                 Offstage(
                   offstage: controller.showDanmakuState.value,
                   child: IconButton(
-                    onPressed: () => controller.showDanmakuState.value =
-                        !controller.showDanmakuState.value,
+                    onPressed: () {
+                      controller.triggerMobileHaptic();
+                      controller.showDanmakuState.value =
+                          !controller.showDanmakuState.value;
+                    },
                     icon: const ImageIcon(
                       AssetImage('assets/icons/icon_danmaku_open.png'),
                       size: 24,
@@ -851,8 +925,11 @@ Widget buildControls(
                 Offstage(
                   offstage: !controller.showDanmakuState.value,
                   child: IconButton(
-                    onPressed: () => controller.showDanmakuState.value =
-                        !controller.showDanmakuState.value,
+                    onPressed: () {
+                      controller.triggerMobileHaptic();
+                      controller.showDanmakuState.value =
+                          !controller.showDanmakuState.value;
+                    },
                     icon: const ImageIcon(
                       AssetImage('assets/icons/icon_danmaku_close.png'),
                       size: 24,
@@ -930,6 +1007,7 @@ Widget buildControls(
                 IconButton(
                   tooltip: controller.audioOnlyMode.value ? "退出纯音频" : "纯音频听播",
                   onPressed: () {
+                    controller.triggerMobileHaptic();
                     controller.toggleAudioOnlyMode();
                   },
                   icon: Icon(
@@ -973,16 +1051,10 @@ Widget buildControls(
         () => Offstage(
           offstage: !controller.showGestureTip.value,
           child: Center(
-            child: Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade900,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                controller.gestureTipText.value,
-                style: const TextStyle(fontSize: 18, color: Colors.white),
-              ),
+            child: PlayerGestureHud(
+              text: controller.gestureTipText.value,
+              icon: controller.gestureTipIcon.value,
+              progress: controller.gestureTipProgress.value,
             ),
           ),
         ),
@@ -1009,19 +1081,26 @@ Widget buildDanmuView(VideoState videoState, LiveRoomController controller) {
     top: padding.top,
     bottom: padding.bottom,
     child: Obx(
-      () => Offstage(
-        offstage: !controller.showDanmakuState.value,
-        child: Padding(
-          padding: controller.fullScreenState.value
-              ? EdgeInsets.only(
-                  top: AppSettingsController.instance.danmuTopMargin.value,
-                  bottom:
-                      AppSettingsController.instance.danmuBottomMargin.value,
-                )
-              : EdgeInsets.zero,
-          child: controller.danmakuView!,
-        ),
-      ),
+      () {
+        final showDanmaku = controller.showDanmakuState.value;
+        final tickerEnabled = showDanmaku && !controller.audioOnlyMode.value;
+        return Offstage(
+          offstage: !showDanmaku,
+          child: TickerMode(
+            enabled: tickerEnabled,
+            child: Padding(
+              padding: controller.fullScreenState.value
+                  ? EdgeInsets.only(
+                      top: AppSettingsController.instance.danmuTopMargin.value,
+                      bottom:
+                          AppSettingsController.instance.danmuBottomMargin.value,
+                    )
+                  : EdgeInsets.zero,
+              child: controller.danmakuView!,
+            ),
+          ),
+        );
+      },
     ),
   );
 }
@@ -1348,5 +1427,313 @@ class _PlayerSuperChatOverlayState extends State<PlayerSuperChatOverlay> {
           ),
       ],
     );
+  }
+}
+
+/// 播放器手势反馈浮层：统一承载亮度/音量进度条、缩放提示、锁屏提示与长按倍速状态。
+class PlayerGestureHud extends StatelessWidget {
+  const PlayerGestureHud({
+    super.key,
+    required this.text,
+    this.icon,
+    this.progress,
+  });
+
+  final String text;
+  final IconData? icon;
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 148, maxWidth: 260),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.black.withAlpha(185),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withAlpha(32)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, color: Colors.white, size: 20),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (progress != null) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: 132,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: progress!.clamp(0.0, 1.0),
+                    minHeight: 4,
+                    backgroundColor: Colors.white.withAlpha(56),
+                    valueColor:
+                        const AlwaysStoppedAnimation<Color>(Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 移动端全屏底栏弹幕输入触发按钮，按可用宽度在胶囊样式与紧凑图标之间切换。
+class FullscreenDanmakuComposeButton extends StatelessWidget {
+  const FullscreenDanmakuComposeButton({
+    super.key,
+    required this.onPressed,
+    this.compact = false,
+  });
+
+  final VoidCallback onPressed;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    if (compact) {
+      return IconButton(
+        tooltip: '发弹幕',
+        visualDensity: VisualDensity.compact,
+        onPressed: onPressed,
+        icon: const Icon(
+          Remix.chat_new_line,
+          color: Colors.white,
+          size: 20,
+        ),
+      );
+    }
+    return Tooltip(
+      message: '发弹幕',
+      child: Material(
+        color: Colors.white.withAlpha(36),
+        shape: StadiumBorder(
+          side: BorderSide(color: Colors.white.withAlpha(48)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 112, maxWidth: 200),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Remix.chat_new_line,
+                    color: Colors.white,
+                    size: 16,
+                  ),
+                  SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      '发条弹幕…',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 移动端竖屏全屏左下角半透明悬浮聊天区，展示最近数条非系统聊天气泡。
+class _VerticalFullscreenChatOverlay extends StatefulWidget {
+  const _VerticalFullscreenChatOverlay({
+    required this.controller,
+    required this.padding,
+    required this.screenWidth,
+  });
+
+  final LiveRoomController controller;
+  final EdgeInsets padding;
+  final double screenWidth;
+
+  @override
+  State<_VerticalFullscreenChatOverlay> createState() =>
+      _VerticalFullscreenChatOverlayState();
+}
+
+class _VerticalFullscreenChatOverlayState
+    extends State<_VerticalFullscreenChatOverlay> {
+  final ChatMessageWidgetCache _bubbleCache =
+      ChatMessageWidgetCache(maxEntries: 120);
+
+  @override
+  void didUpdateWidget(covariant _VerticalFullscreenChatOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      _bubbleCache.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _bubbleCache.clear();
+    super.dispose();
+  }
+
+  Widget _buildBubble(LiveMessage item) {
+    final parts = widget.controller.messageParts(item);
+    final displayName =
+        item.userName.replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
+    const textStyle = TextStyle(
+      fontSize: 13,
+      height: 1.35,
+      shadows: [Shadow(color: Colors.black87, blurRadius: 2)],
+    );
+    return Padding(
+      key: ObjectKey(item),
+      padding: const EdgeInsets.only(top: 4),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.black.withAlpha(172),
+          border: Border.all(color: Colors.white.withAlpha(36)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: 5,
+          ),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                if (displayName.isNotEmpty)
+                  TextSpan(
+                    text: '$displayName: ',
+                    style: const TextStyle(
+                      color: Color(0xFF8CC5FA),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                for (final part in parts)
+                  if (part.emoticon case final LiveEmoticon image)
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Image(
+                        image: emoticonImageProvider(image),
+                        height: 16.9,
+                        width: 16.9 * image.aspectRatio,
+                        fit: BoxFit.contain,
+                        frameBuilder: (context, child, frame, sync) =>
+                            frame == null
+                                ? Text(
+                                    part.text,
+                                    style: textStyle.copyWith(
+                                        color: const Color(0xFFF8FAFC)),
+                                  )
+                                : child,
+                        errorBuilder: (context, error, stack) => Text(
+                          part.text,
+                          style: textStyle.copyWith(
+                              color: const Color(0xFFF8FAFC)),
+                        ),
+                      ),
+                    )
+                  else
+                    TextSpan(
+                      text: part.text,
+                      style: const TextStyle(color: Color(0xFFF8FAFC)),
+                    ),
+              ],
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: textStyle,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final padding = widget.padding;
+    final screenWidth = widget.screenWidth;
+    return Obx(() {
+      if (!controller.isVertical.value ||
+          !controller.fullScreenState.value ||
+          !controller.verticalFullscreenChatVisible.value ||
+          controller.audioOnlyMode.value) {
+        return const SizedBox.shrink();
+      }
+      _bubbleCache.syncSignature((
+        controller.rxSite.value.id,
+        controller.rxRoomId.value,
+        controller.chatRenderRevision.value,
+      ));
+      final recent = <LiveMessage>[];
+      for (var i = controller.messages.length - 1;
+          i >= 0 && recent.length < 6;
+          i--) {
+        final item = controller.messages[i];
+        if (item.userName == 'LiveSysMessage' || item.message.trim().isEmpty) {
+          continue;
+        }
+        recent.add(item);
+      }
+      if (recent.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      final ordered = recent.reversed.toList(growable: false);
+      final bottomOffset =
+          padding.bottom + (controller.showControlsState.value ? 64.0 : 18.0);
+      final maxWidth = (screenWidth * 0.68).clamp(180.0, 320.0);
+      return Positioned(
+        left: padding.left + 12,
+        bottom: bottomOffset,
+        width: maxWidth,
+        child: IgnorePointer(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 180),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final item in ordered)
+                  _bubbleCache.getOrBuild(item, () => _buildBubble(item)),
+              ],
+            ),
+          ),
+        ),
+      );
+    });
   }
 }

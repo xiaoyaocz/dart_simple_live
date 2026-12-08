@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="follow"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_follow_short"
+        android:shortcutLongLabel="@string/shortcut_follow_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.xycz.simple_live.plus"
+            android:targetClass="com.xycz.simple_live.MainActivity">
+            <extra
+                android:name="simple_live_shortcut"
+                android:value="follow" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_search_short"
+        android:shortcutLongLabel="@string/shortcut_search_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.xycz.simple_live.plus"
+            android:targetClass="com.xycz.simple_live.MainActivity">
+            <extra
+                android:name="simple_live_shortcut"
+                android:value="search" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="history"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_history_short"
+        android:shortcutLongLabel="@string/shortcut_history_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.xycz.simple_live.plus"
+            android:targetClass="com.xycz.simple_live.MainActivity">
+            <extra
+                android:name="simple_live_shortcut"
+                android:value="history" />
+        </intent>
+    </shortcut>
+</shortcuts>

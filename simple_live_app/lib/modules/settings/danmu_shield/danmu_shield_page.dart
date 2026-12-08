@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:simple_live_app/app/app_style.dart';
@@ -12,7 +13,8 @@ class DanmuShieldPage extends GetView<DanmuShieldController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("弹幕屏蔽"),
       ),
       body: ListView(
@@ -89,7 +91,9 @@ class DanmuShieldPage extends GetView<DanmuShieldController> {
                       },
                       child: Container(
                         decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.outline,
+                          ),
                           borderRadius: AppStyle.radius24,
                         ),
                         padding: AppStyle.edgeInsetsH12.copyWith(
@@ -144,7 +148,9 @@ class DanmuShieldPage extends GetView<DanmuShieldController> {
                       },
                       child: Container(
                         decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.outline,
+                          ),
                           borderRadius: AppStyle.radius24,
                         ),
                         padding: AppStyle.edgeInsetsH12.copyWith(

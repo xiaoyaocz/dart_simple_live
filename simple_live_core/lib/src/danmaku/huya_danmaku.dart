@@ -34,6 +34,8 @@ class HuyaDanmaku implements LiveDanmaku {
   @override
   Function(LiveMessage msg)? onMessage;
   @override
+  Function(List<LiveMessage> msgs)? onMessageBatch;
+  @override
   Function(String msg)? onClose;
   @override
   Function()? onReady;

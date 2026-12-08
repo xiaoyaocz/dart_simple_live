@@ -107,7 +107,7 @@ class AppSettingsController extends GetxController {
         .getValue(LocalStorageService.kPIPHideDanmu, true);
 
     styleColor.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kStyleColor, 0xff3498db);
+        .getValue(LocalStorageService.kStyleColor, 0xff52749c);
 
     isDynamic.value = LocalStorageService.instance
         .getValue(LocalStorageService.kIsDynamic, false);
@@ -135,14 +135,26 @@ class AppSettingsController extends GetxController {
 
     webDavAutoSync.value = LocalStorageService.instance
         .getValue(LocalStorageService.kWebDAVAutoSync, false);
+    webDavWifiOnly.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kWebDAVWifiOnly, false);
 
     windowsSuperResolution.value = LocalStorageService.instance
         .getValue(LocalStorageService.kWindowsSuperResolution, true);
+    windowsAudioCoexistence.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kWindowsAudioCoexistence, true);
+    final savedWinAudio = LocalStorageService.instance
+        .getValue(LocalStorageService.kWindowsAudioOutput, 'auto');
+    windowsAudioOutput.value = savedWinAudio == 'openal' ? 'openal' : 'auto';
 
-    mobileDeband.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kMobileDeband, false);
-    mobileInterpolation.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kMobileInterpolation, false);
+    backgroundPauseDanmaku.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kBackgroundPauseDanmaku, true);
+    autoRotateFullScreen.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kAutoRotateFullScreen, false);
+    weakNetworkAutoDowngrade.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kWeakNetworkAutoDowngrade, false);
+    performanceMode.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kPerformanceMode, 0)
+        .clamp(0, 3);
 
     initSiteSort();
     initHomeSort();
@@ -340,19 +352,21 @@ class AppSettingsController extends GetxController {
         .setValue(LocalStorageService.kWindowsSuperResolution, e);
   }
 
-  /// 手机端画面去色带（Deband）开关
-  var mobileDeband = false.obs;
-  void setMobileDeband(bool e) {
-    mobileDeband.value = e;
-    LocalStorageService.instance.setValue(LocalStorageService.kMobileDeband, e);
+  /// Windows 防止压低其他软件音量（共享混音余量 + 瞬时峰值限制）
+  var windowsAudioCoexistence = true.obs;
+  void setWindowsAudioCoexistence(bool e) {
+    windowsAudioCoexistence.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kWindowsAudioCoexistence, e);
   }
 
-  /// 手机端高刷动态画面平滑（补帧）开关
-  var mobileInterpolation = false.obs;
-  void setMobileInterpolation(bool e) {
-    mobileInterpolation.value = e;
+  /// Windows 音频输出模式：auto（WASAPI 共享）或 openal（OpenAL 共享兼容）
+  var windowsAudioOutput = 'auto'.obs;
+  void setWindowsAudioOutput(String e) {
+    final normalized = e == 'openal' ? 'openal' : 'auto';
+    windowsAudioOutput.value = normalized;
     LocalStorageService.instance
-        .setValue(LocalStorageService.kMobileInterpolation, e);
+        .setValue(LocalStorageService.kWindowsAudioOutput, normalized);
   }
 
   /// 缓冲策略：0=均衡（默认），1=抗抖稳流，2=低延迟
@@ -458,6 +472,44 @@ class AppSettingsController extends GetxController {
         .setValue(LocalStorageService.kWebDAVAutoSync, e);
   }
 
+  var webDavWifiOnly = false.obs;
+  void setWebDavWifiOnly(bool e) {
+    webDavWifiOnly.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kWebDAVWifiOnly, e);
+  }
+
+  var backgroundPauseDanmaku = true.obs;
+  void setBackgroundPauseDanmaku(bool e) {
+    backgroundPauseDanmaku.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kBackgroundPauseDanmaku, e);
+  }
+
+  var autoRotateFullScreen = false.obs;
+  void setAutoRotateFullScreen(bool e) {
+    autoRotateFullScreen.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kAutoRotateFullScreen, e);
+  }
+
+  /// 移动端弱网自动降档（默认关闭，显式开启）
+  var weakNetworkAutoDowngrade = false.obs;
+  void setWeakNetworkAutoDowngrade(bool e) {
+    weakNetworkAutoDowngrade.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kWeakNetworkAutoDowngrade, e);
+  }
+
+  /// 移动端性能模式：0=自动，1=流畅，2=均衡，3=极致
+  var performanceMode = 0.obs;
+  void setPerformanceMode(int e) {
+    final clamped = e.clamp(0, 3);
+    performanceMode.value = clamped;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kPerformanceMode, clamped);
+  }
+
   void setScaleMode(int value) {
     scaleMode.value = value;
     LocalStorageService.instance.setValue(
@@ -499,7 +551,7 @@ class AppSettingsController extends GetxController {
     LocalStorageService.instance.setValue(LocalStorageService.kPIPHideDanmu, e);
   }
 
-  var styleColor = 0xff3498db.obs;
+  var styleColor = 0xff52749c.obs;
   void setStyleColor(int e) {
     styleColor.value = e;
     LocalStorageService.instance.setValue(LocalStorageService.kStyleColor, e);

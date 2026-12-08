@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart';
+import 'package:simple_live_app/services/direct_network.dart';
 import 'package:simple_live_app/services/official_danmaku_layout.dart';
 import 'package:simple_live_app/services/official_danmaku_session.dart';
 import 'package:simple_live_app/services/official_composer_transport.dart';
 import 'package:simple_live_app/services/danmaku_sender.dart';
 import 'package:simple_live_app/modules/search/search_room_url.dart';
+import 'package:simple_live_app/modules/search/search_web_navigation.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,9 +38,11 @@ class OfficialDanmakuPanel extends StatefulWidget {
     this.composerTransport,
     this.onIdentityDetected,
     this.onConnectionMessage,
+    this.isAndroidHost,
   });
 
   final bool expanded;
+  final bool? isAndroidHost;
   final ValueChanged<String>? onConnectionMessage;
   final OfficialComposerTransport? composerTransport;
   final void Function(String? userId,String? userName)? onIdentityDetected;
@@ -64,6 +69,9 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
   Widget? _browser;
   Completer<WebViewEnvironment>? _startup;
   Timer? _startupTimer;
+  HeadlessInAppWebView? _headless;
+  Completer<void>? _viewReady;
+  bool get _isAndroid => widget.isAndroidHost ?? Platform.isAndroid;
   bool _loadingEnvironment = false;
   bool _useSearchEnvironment = true;
   String _layoutStatus = 'loading';
@@ -82,6 +90,14 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
 
   Future<DanmakuSendResult> _sendFromComposer(String text) async {
     if (_composerPending != null) return const DanmakuSendResult('busy','上一条弹幕仍在发送');
+    if (_isAndroid && _view == null && _error == null) {
+      final ready = _viewReady;
+      if (ready != null) {
+        try {
+          await ready.future.timeout(const Duration(seconds: 6));
+        } catch (_) {}
+      }
+    }
     final view = _view;
     if (mounted && view == null && _error != null) {
       final error=_error!;
@@ -101,36 +117,44 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
     final pending = _composerPending = Completer<DanmakuSendResult>();
     final handler = 'simpleLiveComposer${++_nextComposerHandler}';
     var edited = false, submitted = false;
-    view.addJavaScriptHandler(handlerName:handler, callback:(args) async {
-      if (!mounted || !identical(view,_view) || !identical(pending,_composerPending) || args.length != 1 || args.single is! Map) return false;
-      final data=args.single as Map;
-      try {
-        if (data['action']=='edit' && !edited) {
-          edited=true;
-          await view.callDevToolsProtocolMethod(methodName:'Input.insertText',parameters:{'text':text});
-          return true;
-        }
-        if (data['action']=='submit' && edited && !submitted) {
-          submitted=true; // Submission may happen before a native error is returned.
-          if(data['enter']==true) {
-            for(final type in ['keyDown','keyUp']) {
-              await view.callDevToolsProtocolMethod(methodName:'Input.dispatchKeyEvent',parameters:{'type':type,'key':'Enter','code':'Enter','windowsVirtualKeyCode':13});
-            }
-          } else {
-            final x=data['x'],y=data['y'];
-            if(x is! num || y is! num || !x.isFinite || !y.isFinite || x<0 || y<0 || x>10000 || y>10000) return false;
-            for(final type in ['mousePressed','mouseReleased']) {
-              await view.callDevToolsProtocolMethod(methodName:'Input.dispatchMouseEvent',parameters:{'type':type,'x':x,'y':y,'button':'left','clickCount':1});
-            }
+    if (!_isAndroid) {
+      view.addJavaScriptHandler(handlerName:handler, callback:(args) async {
+        if (!mounted || !identical(view,_view) || !identical(pending,_composerPending) || args.length != 1 || args.single is! Map) return false;
+        final data=args.single as Map;
+        try {
+          if (data['action']=='edit' && !edited) {
+            edited=true;
+            await view.callDevToolsProtocolMethod(methodName:'Input.insertText',parameters:{'text':text});
+            return true;
           }
-          return true;
-        }
-      } catch (_) { return false; }
-      return false;
-    });
+          if (data['action']=='submit' && edited && !submitted) {
+            submitted=true; // Submission may happen before a native error is returned.
+            if(data['enter']==true) {
+              for(final type in ['keyDown','keyUp']) {
+                await view.callDevToolsProtocolMethod(methodName:'Input.dispatchKeyEvent',parameters:{'type':type,'key':'Enter','code':'Enter','windowsVirtualKeyCode':13});
+              }
+            } else {
+              final x=data['x'],y=data['y'];
+              if(x is! num || y is! num || !x.isFinite || !y.isFinite || x<0 || y<0 || x>10000 || y>10000) return false;
+              for(final type in ['mousePressed','mouseReleased']) {
+                await view.callDevToolsProtocolMethod(methodName:'Input.dispatchMouseEvent',parameters:{'type':type,'x':x,'y':y,'button':'left','clickCount':1});
+              }
+            }
+            return true;
+          }
+        } catch (_) { return false; }
+        return false;
+      });
+    }
     try {
-      final operation = await view.callAsyncJavaScript(functionBody:OfficialComposerTransport.submit,
-        arguments:{'text':text,'handler':handler}).timeout(const Duration(seconds:18));
+      final operation = await view.callAsyncJavaScript(
+        functionBody: OfficialComposerTransport.submit,
+        arguments: {
+          'text': text,
+          'handler': handler,
+          'useDomBridge': _isAndroid,
+        },
+      ).timeout(const Duration(seconds: 18));
       final value=operation?.value;
       final result = value is Map && value['status']=='submitted'
         ? await pending.future.timeout(const Duration(seconds:12),onTimeout:()=>const DanmakuSendResult('unknown','平台未确认发送，请先查看聊天'))
@@ -140,10 +164,13 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
       if(result.status=='unknown') _uncertainDrafts.add(text);
       return result;
     } catch (_) {
-      if(submitted) _uncertainDrafts.add(text);
-      return DanmakuSendResult(submitted?'unknown':'not_ready',submitted?'发送结果未确认，请先查看聊天':'平台输入连接中断，本次未提交');
+      final mayHaveSubmitted = submitted || _isAndroid;
+      if (mayHaveSubmitted) _uncertainDrafts.add(text);
+      return mayHaveSubmitted
+          ? const DanmakuSendResult('unknown', '发送结果未确认，请先查看聊天')
+          : const DanmakuSendResult('not_ready', '平台输入连接中断，本次未提交');
     } finally {
-      view.removeJavaScriptHandler(handlerName:handler);
+      if (!_isAndroid) view.removeJavaScriptHandler(handlerName:handler);
       if(identical(_composerPending,pending)) _composerPending=null;
     }
   }
@@ -203,8 +230,201 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
   @override
   void initState() {
     super.initState();
-    widget.composerTransport?.bind(this,_sendFromComposer);
-    _environment = _createEnvironment();
+    widget.composerTransport?.bind(this, _sendFromComposer);
+    if (_isAndroid && widget.composerTransport != null) {
+      _environment = Future.value(null);
+      unawaited(_startAndroidHeadlessHost());
+    } else {
+      _environment = _createEnvironment();
+    }
+  }
+
+  UnmodifiableListView<UserScript> _buildInitialUserScripts({
+    required bool includeDesktopFingerprint,
+  }) =>
+      UnmodifiableListView([
+        if (includeDesktopFingerprint)
+          UserScript(
+            source: SearchWebNavigation.androidDesktopFingerprintScript,
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+            forMainFrameOnly: false,
+          ),
+        UserScript(
+          source:
+              '(function(site, expectedRoomIds) {${OfficialDanmakuSession.install}})(${jsonEncode(widget.siteId)}, ${jsonEncode({..._allowedRooms, ...widget.confirmationRoomIds}.toList())});',
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          forMainFrameOnly: true,
+        ),
+        UserScript(
+          source:
+              '(function(site, expectedRoomIds, install) {${OfficialDanmakuLayout.bootstrap}})(${jsonEncode(widget.siteId)}, ${jsonEncode(_allowedRooms)}, function(site, expectedRoomIds) {${OfficialDanmakuLayout.install}});',
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      ]);
+
+  void _handleWebViewCreated(InAppWebViewController view) {
+    if (!mounted) return;
+    _view = view;
+    view.addJavaScriptHandler(
+        handlerName: 'simpleLiveDanmakuState',
+        callback: (args) {
+          if (args.length == 1) _acceptSend(args.single);
+          return null;
+        });
+    // The initial navigation may start before callbacks attach.
+    // A skeleton/blocked room must still expose bounded retry UI.
+    _watchLayout();
+    view.addJavaScriptHandler(
+        handlerName: 'simpleLiveOfficialEditor',
+        callback: (args) {
+          if (args.length == 1) _accept(args.single);
+          return null;
+        });
+    if (_viewReady?.isCompleted == false) {
+      _viewReady!.complete();
+    }
+  }
+
+  void _handleLoadStart(InAppWebViewController _, WebUri? __) {
+    if (!mounted) return;
+    if (_composerPending?.isCompleted == false) {
+      _composerPending!.complete(
+          const DanmakuSendResult('unknown', '平台网页已刷新，发送结果未确认'));
+    }
+    widget.onFocusedChanged(false);
+    setState(() {
+      _layoutStatus = 'loading';
+      _error = null;
+      _sendingId = null;
+      _sendingDocument = null;
+      _sendStatus = 'idle';
+      _sendMessage = '网页已刷新，发送状态已重置';
+    });
+    _watchLayout();
+  }
+
+  Future<void> _handleLoadStop(InAppWebViewController _, WebUri? url) async {
+    if (_wrongRoom(url)) {
+      await _recoverRoom();
+      return;
+    }
+    _recoveringRoom = false;
+    await _install();
+  }
+
+  void _handleProgressChanged(InAppWebViewController _, int progress) {
+    // This plugin emits 66 at DOMContentLoaded. Do not wait for
+    // NavigationCompleted/live ads before accepting layout state.
+    if (progress == 66) unawaited(_install());
+  }
+
+  void _handleReceivedError(
+    InAppWebViewController _,
+    WebResourceRequest request,
+    WebResourceError error,
+  ) {
+    if (!mounted ||
+        request.isForMainFrame != true ||
+        error.type == WebResourceErrorType.CANCELLED) return;
+    _layoutDeadline?.cancel();
+    setState(() => _error = '官方网页加载失败，请点击刷新重试');
+    widget.onConnectionMessage?.call(_error!);
+  }
+
+  Future<NavigationActionPolicy> _handleShouldOverrideUrlLoading(
+    InAppWebViewController view,
+    NavigationAction action,
+  ) async {
+    final url = action.request.url;
+    if (action.isForMainFrame && _wrongRoom(url)) {
+      if (mounted) {
+        setState(() => _error = '请在播放器中切换直播间，输入区保持当前房间');
+      }
+      return NavigationActionPolicy.CANCEL;
+    }
+    if (_isAndroid &&
+        action.isForMainFrame &&
+        url != null &&
+        SearchRoomUrl.desktopUriFor(widget.siteId, url) != null) {
+      unawaited(view.loadUrl(
+        urlRequest: URLRequest(url: WebUri(widget.roomUri.toString())),
+      ));
+      return NavigationActionPolicy.CANCEL;
+    }
+    final scheme = url?.scheme;
+    return scheme == 'https' || scheme == 'http' || scheme == 'about'
+        ? NavigationActionPolicy.ALLOW
+        : NavigationActionPolicy.CANCEL;
+  }
+
+  Future<void> _handleUpdateVisitedHistory(
+    InAppWebViewController view,
+    WebUri? url,
+    bool? _,
+  ) async {
+    if (!mounted || !_wrongRoom(url)) return;
+    // SPA navigation cannot silently retarget this room's input.
+    await _recoverRoom();
+  }
+
+  Future<void> _startAndroidHeadlessHost() async {
+    if (!mounted || _headless != null) return;
+    final ready = Completer<void>();
+    _viewReady = ready;
+    HeadlessInAppWebView? startupHost;
+    try {
+      if (Platform.isAndroid) {
+        await DirectNetwork.ensureWebViewDirect();
+      }
+      if (!mounted || _headless != null) return;
+      final headless = HeadlessInAppWebView(
+        initialSize: const Size(420, 420),
+        initialUrlRequest: URLRequest(url: WebUri(widget.roomUri.toString())),
+        initialSettings: InAppWebViewSettings(
+          userAgent: SearchRoomUrl.desktopUserAgent,
+          preferredContentMode: UserPreferredContentMode.DESKTOP,
+          javaScriptCanOpenWindowsAutomatically: false,
+          supportMultipleWindows: false,
+          useShouldOverrideUrlLoading: true,
+          mediaPlaybackRequiresUserGesture: true,
+          useWideViewPort: true,
+          loadWithOverviewMode: true,
+          domStorageEnabled: true,
+          databaseEnabled: true,
+          thirdPartyCookiesEnabled: true,
+          mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
+          cacheMode: CacheMode.LOAD_DEFAULT,
+        ),
+        initialUserScripts:
+            _buildInitialUserScripts(includeDesktopFingerprint: true),
+        onPermissionRequest: (_, request) async => PermissionResponse(
+          resources: request.resources,
+          action: PermissionResponseAction.DENY,
+        ),
+        onWebViewCreated: _handleWebViewCreated,
+        onLoadStart: _handleLoadStart,
+        onLoadStop: _handleLoadStop,
+        onProgressChanged: _handleProgressChanged,
+        onReceivedError: _handleReceivedError,
+        shouldOverrideUrlLoading: _handleShouldOverrideUrlLoading,
+        onUpdateVisitedHistory: _handleUpdateVisitedHistory,
+        onCreateWindow: (_, __) async => false,
+      );
+      startupHost = headless;
+      _headless = headless;
+      await headless.run();
+    } catch (error, stack) {
+      Log.e('Android 官方弹幕宿主启动失败（${widget.siteId}）：$error', stack);
+      if (startupHost != null && identical(_headless, startupHost)) {
+        _headless = null;
+        unawaited(startupHost.dispose().catchError((Object _) {}));
+      }
+      if (mounted) {
+        setState(() => _error = _startupErrorText(error));
+        widget.onConnectionMessage?.call(_error!);
+      }
+      if (!ready.isCompleted) ready.complete();
+    }
   }
 
   Future<WebViewEnvironment?> _createEnvironment() async {
@@ -279,6 +499,15 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
     widget.composerTransport?.unbind(this);
     if(_composerPending?.isCompleted==false) _composerPending!.complete(const DanmakuSendResult('closed','直播间已切换'));
     _view = null;
+    if (_viewReady?.isCompleted == false) {
+      _viewReady!.complete();
+    }
+    _viewReady = null;
+    final headless = _headless;
+    _headless = null;
+    if (headless != null) {
+      unawaited(headless.dispose().catchError((Object _) {}));
+    }
     _layoutDeadline?.cancel();
     _startupTimer?.cancel();
     if (_startup?.isCompleted == false) {
@@ -302,6 +531,11 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
         await view.reload();
       } catch (_) {
         if (mounted) setState(() => _error = '网页刷新失败，请关闭后重新打开');
+      }
+    } else if (_isAndroid && widget.composerTransport != null) {
+      if (_headless == null) {
+        setState(() => _error = null);
+        await _startAndroidHeadlessHost();
       }
     } else if (!_loadingEnvironment && _browser == null) {
       final pending = _createEnvironment();
@@ -436,7 +670,11 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
   }
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) {
+    if (_isAndroid && widget.composerTransport != null) {
+      return const SizedBox.shrink();
+    }
+    return Material(
         color: Theme.of(context).colorScheme.surface,
         child: Column(children: [
           Expanded(
@@ -478,89 +716,19 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
                     supportMultipleWindows: true,
                     useShouldOverrideUrlLoading: true,
                     mediaPlaybackRequiresUserGesture: true),
-                initialUserScripts: UnmodifiableListView([
-                  UserScript(
-                    source: '(function(site, expectedRoomIds) {${OfficialDanmakuSession.install}})(${jsonEncode(widget.siteId)}, ${jsonEncode({..._allowedRooms, ...widget.confirmationRoomIds}.toList())});',
-                    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                    forMainFrameOnly: true,
-                  ),
-                  UserScript(
-                    source:
-                        '(function(site, expectedRoomIds, install) {${OfficialDanmakuLayout.bootstrap}})(${jsonEncode(widget.siteId)}, ${jsonEncode(_allowedRooms)}, function(site, expectedRoomIds) {${OfficialDanmakuLayout.install}});',
-                    injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-                  )
-                ]),
-                onWebViewCreated: (view) {
-                  if (!mounted) return;
-                  _view = view;
-                  view.addJavaScriptHandler(
-                      handlerName: 'simpleLiveDanmakuState',
-                      callback: (args) {
-                        if (args.length == 1) _acceptSend(args.single);
-                        return null;
-                      });
-                  // The initial navigation may start before callbacks attach.
-                  // A skeleton/blocked room must still expose bounded retry UI.
-                  _watchLayout();
-                  view.addJavaScriptHandler(
-                      handlerName: 'simpleLiveOfficialEditor',
-                      callback: (args) {
-                        if (args.length == 1) _accept(args.single);
-                        return null;
-                      });
-                },
-                onLoadStart: (_, __) {
-                  if (!mounted) return;
-                  if(_composerPending?.isCompleted==false) _composerPending!.complete(const DanmakuSendResult('unknown','平台网页已刷新，发送结果未确认'));
-                  widget.onFocusedChanged(false);
-                  setState(() {
-                    _layoutStatus = 'loading';
-                    _error = null;
-                    _sendingId = null;
-                    _sendingDocument = null;
-                    _sendStatus = 'idle';
-                    _sendMessage = '网页已刷新，发送状态已重置';
-                  });
-                  _watchLayout();
-                },
-                onLoadStop: (_, url) async {
-                  if (_wrongRoom(url)) {
-                    await _recoverRoom();
-                    return;
-                  }
-                  _recoveringRoom = false;
-                  await _install();
-                },
-                onProgressChanged: (_, progress) {
-                  // This plugin emits 66 at DOMContentLoaded. Do not wait for
-                  // NavigationCompleted/live ads before accepting layout state.
-                  if (progress == 66) unawaited(_install());
-                },
-                onReceivedError: (_, request, error) {
-                  if (!mounted ||
-                      request.isForMainFrame != true ||
-                      error.type == WebResourceErrorType.CANCELLED) return;
-                  _layoutDeadline?.cancel();
-                  setState(() => _error = '官方网页加载失败，请点击刷新重试');
-                },
-                shouldOverrideUrlLoading: (_, action) async {
-                  if (action.isForMainFrame && _wrongRoom(action.request.url)) {
-                    if (mounted)
-                      setState(() => _error = '请在播放器中切换直播间，输入区保持当前房间');
-                    return NavigationActionPolicy.CANCEL;
-                  }
-                  final scheme = action.request.url?.scheme;
-                  return scheme == 'https' ||
-                          scheme == 'http' ||
-                          scheme == 'about'
-                      ? NavigationActionPolicy.ALLOW
-                      : NavigationActionPolicy.CANCEL;
-                },
-                onUpdateVisitedHistory: (view, url, _) async {
-                  if (!mounted || !_wrongRoom(url)) return;
-                  // SPA navigation cannot silently retarget this room's input.
-                  await _recoverRoom();
-                },
+                initialUserScripts:
+                    _buildInitialUserScripts(includeDesktopFingerprint: false),
+                onPermissionRequest: (_, request) async => PermissionResponse(
+                  resources: request.resources,
+                  action: PermissionResponseAction.DENY,
+                ),
+                onWebViewCreated: _handleWebViewCreated,
+                onLoadStart: _handleLoadStart,
+                onLoadStop: _handleLoadStop,
+                onProgressChanged: _handleProgressChanged,
+                onReceivedError: _handleReceivedError,
+                shouldOverrideUrlLoading: _handleShouldOverrideUrlLoading,
+                onUpdateVisitedHistory: _handleUpdateVisitedHistory,
                 onCreateWindow: (_, __) async => false,
               );
               return Stack(fit: StackFit.expand, children: [
@@ -597,4 +765,5 @@ class _OfficialDanmakuPanelState extends State<OfficialDanmakuPanel> {
           )),
         ]),
       );
+  }
 }

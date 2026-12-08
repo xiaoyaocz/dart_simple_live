@@ -151,7 +151,7 @@ List<FollowUser> prioritizeFollowUsers(
   return indexed.map((entry) => entry.value).toList();
 }
 
-/// 计算单平台独立的并发工作池大小，受全局并发上限约束。
+/// 计算单平台独立的并发工作池大小，受全局并发上限约束，避免集中突发触发平台风控或拥塞。
 int followSiteConcurrency({
   required String siteId,
   required int globalCap,
@@ -159,20 +159,21 @@ int followSiteConcurrency({
 }) {
   final cap = globalCap.clamp(1, 24);
   if (siteId == Constant.kDouyin) {
-    return cap.clamp(1, isMobile ? 8 : 14);
+    return cap.clamp(1, isMobile ? 4 : 6);
   }
   if (siteId == Constant.kHuya || siteId == Constant.kDouyu) {
-    return cap.clamp(1, isMobile ? 16 : 20);
+    return cap.clamp(1, isMobile ? 6 : 8);
   }
-  return cap.clamp(1, isMobile ? 10 : 14);
+  return cap.clamp(1, isMobile ? 4 : 6);
 }
 
-/// 抖音关注刷新自适应限流（AIMD）：正常零等待并发，命中风控立即收紧并发并退避，连续触发则单轮熔断。
+/// 抖音关注刷新自适应限流（AIMD）：正常支持温和/零等待并发，命中风控立即收紧并发并按退避/Retry-After 等待，连续触发则单轮熔断。
 class DouyinRateLimitGuard {
   final Duration pacingDelay;
   final Duration throttledPacingDelay;
   final int throttledConcurrency;
   final List<Duration> backoffSteps;
+  final Duration maxRetryAfter;
   final int circuitBreakerThreshold;
   final DateTime Function() clock;
 
@@ -185,13 +186,14 @@ class DouyinRateLimitGuard {
 
   DouyinRateLimitGuard({
     this.pacingDelay = Duration.zero,
-    this.throttledPacingDelay = const Duration(milliseconds: 80),
+    this.throttledPacingDelay = const Duration(milliseconds: 120),
     this.throttledConcurrency = 2,
     this.backoffSteps = const [
-      Duration(milliseconds: 300),
-      Duration(milliseconds: 800),
-      Duration(milliseconds: 1500),
+      Duration(milliseconds: 400),
+      Duration(milliseconds: 900),
+      Duration(milliseconds: 1600),
     ],
+    this.maxRetryAfter = const Duration(seconds: 10),
     this.circuitBreakerThreshold = 3,
     DateTime Function()? clock,
   }) : clock = clock ?? DateTime.now;
@@ -201,11 +203,19 @@ class DouyinRateLimitGuard {
   int get consecutiveRiskErrors => _consecutiveRiskErrors;
 
   static bool isRiskOrRateLimitError(Object error) {
-    if (error is CoreError &&
-        (error.statusCode == 444 ||
-            error.statusCode == 429 ||
-            error.statusCode == 403)) {
-      return true;
+    if (error is CoreError) {
+      if (error.kind == CoreErrorKind.rateLimit ||
+          error.statusCode == 444 ||
+          error.statusCode == 429) {
+        return true;
+      }
+      if (error.kind == CoreErrorKind.auth ||
+          error.kind == CoreErrorKind.invalidEndpoint ||
+          error.kind == CoreErrorKind.parse ||
+          error.kind == CoreErrorKind.nativeLibrary ||
+          error.kind == CoreErrorKind.cancelled) {
+        return false;
+      }
     }
     if (error is TimeoutException) return true;
     final text = error.toString().toLowerCase();
@@ -217,6 +227,7 @@ class DouyinRateLimitGuard {
         text.contains('captcha') ||
         text.contains('rate limit') ||
         text.contains('too many') ||
+        text.contains('限流') ||
         text.contains('频繁');
   }
 
@@ -284,15 +295,20 @@ class DouyinRateLimitGuard {
       if (!_breakerSignal.isCompleted) _breakerSignal.complete();
       return newlyOpened;
     }
+    var wait = Duration.zero;
     if (backoffSteps.isNotEmpty) {
       final index =
           (_consecutiveRiskErrors - 1).clamp(0, backoffSteps.length - 1);
-      final wait = backoffSteps[index];
-      if (wait > Duration.zero) {
-        final next = clock().add(wait);
-        if (_nextAllowedAt == null || _nextAllowedAt!.isBefore(next)) {
-          _nextAllowedAt = next;
-        }
+      wait = backoffSteps[index];
+    }
+    final retryAfter = error is CoreError ? error.retryAfter : null;
+    if (retryAfter != null && retryAfter > wait) {
+      wait = retryAfter > maxRetryAfter ? maxRetryAfter : retryAfter;
+    }
+    if (wait > Duration.zero) {
+      final next = clock().add(wait);
+      if (_nextAllowedAt == null || _nextAllowedAt!.isBefore(next)) {
+        _nextAllowedAt = next;
       }
     }
     return false;

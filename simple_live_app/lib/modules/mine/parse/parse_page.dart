@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:remixicon/remixicon.dart';
@@ -10,7 +11,8 @@ class ParsePage extends GetView<ParseController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("链接解析"),
       ),
       body: ListView(
@@ -34,7 +36,7 @@ class ParsePage extends GetView<ParseController> {
                     contentPadding: AppStyle.edgeInsetsA12,
                     enabledBorder: OutlineInputBorder(
                       borderSide: BorderSide(
-                        color: Colors.grey.withAlpha(50),
+                        color: Theme.of(context).colorScheme.outlineVariant,
                       ),
                     ),
                   ),
@@ -73,7 +75,7 @@ class ParsePage extends GetView<ParseController> {
                     contentPadding: AppStyle.edgeInsetsA12,
                     enabledBorder: OutlineInputBorder(
                       borderSide: BorderSide(
-                        color: Colors.grey.withAlpha(50),
+                        color: Theme.of(context).colorScheme.outlineVariant,
                       ),
                     ),
                   ),
@@ -93,9 +95,10 @@ class ParsePage extends GetView<ParseController> {
               ],
             ),
           ),
-          const Padding(
+          Padding(
             padding: AppStyle.edgeInsetsV12,
-            child: SelectableText('''支持以下类型的链接解析：
+            child: SelectableText(
+              '''支持以下类型的链接解析：
 哔哩哔哩：
 https://live.bilibili.com/xxxxx
 https://b23.tv/xxxxx
@@ -108,7 +111,9 @@ https://www.douyu.com/topic/xxx?rid=xxx
 https://v.douyin.com/xxxxx
 https://live.douyin.com/xxxxx
 https://webcast.amemv.com/webcast/reflow/xxxxx
-''', style: TextStyle(color: Colors.grey)),
+''',
+              style: TextStyle(color: AppColors.secondaryText(context)),
+            ),
           ),
         ],
       ),
@@ -116,16 +121,17 @@ https://webcast.amemv.com/webcast/reflow/xxxxx
   }
 
   Widget buildCard({required BuildContext context, required Widget child}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
         borderRadius: AppStyle.radius8,
-        boxShadow: Get.isDarkMode
+        boxShadow: isDark
             ? []
             : [
                 BoxShadow(
                   blurRadius: 8,
-                  color: Colors.grey.withAlpha(50),
+                  color: AppColors.lightText.withAlpha(18),
                 )
               ],
       ),

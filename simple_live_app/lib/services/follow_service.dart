@@ -14,18 +14,182 @@ import 'package:simple_live_app/app/event_bus.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
+import 'package:simple_live_app/app/utils/error_message_formatter.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_refresh_scheduler.dart';
 import 'package:simple_live_app/services/live_notification_service.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
+import 'package:simple_live_app/services/network_status_service.dart';
 import 'package:simple_live_app/services/room_startup_cache.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/http_client.dart' as core_http;
 
+class FollowSiteRefreshStats {
+  FollowSiteRefreshStats({
+    required this.siteId,
+    required this.siteName,
+    required this.total,
+  });
+
+  final String siteId;
+  final String siteName;
+  final int total;
+  int succeeded = 0;
+  int recovered = 0;
+  int failed = 0;
+  int compensationRounds = 0;
+  int elapsedMs = 0;
+  bool hasNativeLibraryError = false;
+  bool hasConnectionError = false;
+  bool hasTimeoutError = false;
+  bool hasServerError = false;
+  bool hasRateLimitError = false;
+  bool hasAuthError = false;
+  bool hasInvalidEndpointError = false;
+  bool hasParseError = false;
+  CoreErrorKind? primaryErrorKind;
+  Object? firstError;
+
+  bool get hasNetworkError =>
+      hasConnectionError || hasTimeoutError || hasServerError;
+
+  void _classifyError(Object error) {
+    firstError ??= error;
+    final kind = classifyErrorKind(error);
+    primaryErrorKind ??= kind;
+    switch (kind) {
+      case CoreErrorKind.nativeLibrary:
+        hasNativeLibraryError = true;
+      case CoreErrorKind.rateLimit:
+        hasRateLimitError = true;
+      case CoreErrorKind.auth:
+        hasAuthError = true;
+      case CoreErrorKind.timeout:
+        hasTimeoutError = true;
+      case CoreErrorKind.connection:
+        hasConnectionError = true;
+      case CoreErrorKind.serverError:
+        hasServerError = true;
+      case CoreErrorKind.invalidEndpoint:
+        hasInvalidEndpointError = true;
+      case CoreErrorKind.parse:
+        hasParseError = true;
+      case CoreErrorKind.cancelled:
+      case CoreErrorKind.unknown:
+        break;
+    }
+  }
+
+  void recordSuccess() {
+    succeeded++;
+  }
+
+  void recordRecovered() {
+    recovered++;
+    succeeded++;
+  }
+
+  void recordFailure(Object error) {
+    failed++;
+    _classifyError(error);
+  }
+
+  void recordRemainingFailures(int count, Object error) {
+    if (count <= 0) return;
+    failed += count;
+    _classifyError(error);
+  }
+}
+
+class FollowRefreshSummary {
+  const FollowRefreshSummary({
+    required this.totalUsers,
+    required this.succeededUsers,
+    required this.failedUsers,
+    required this.siteStats,
+    this.cancelled = false,
+  });
+
+  static const empty = FollowRefreshSummary(
+    totalUsers: 0,
+    succeededUsers: 0,
+    failedUsers: 0,
+    siteStats: {},
+  );
+
+  final int totalUsers;
+  final int succeededUsers;
+  final int failedUsers;
+  final Map<String, FollowSiteRefreshStats> siteStats;
+  final bool cancelled;
+
+  bool get hasErrors => failedUsers > 0;
+  bool get hasNativeLibraryError =>
+      siteStats.values.any((s) => s.hasNativeLibraryError);
+  bool get hasNetworkError => siteStats.values.any((s) => s.hasNetworkError);
+  bool get hasRateLimitError =>
+      siteStats.values.any((s) => s.hasRateLimitError);
+  bool get hasAuthError => siteStats.values.any((s) => s.hasAuthError);
+  bool get hasTimeoutError => siteStats.values.any((s) => s.hasTimeoutError);
+  bool get hasConnectionError =>
+      siteStats.values.any((s) => s.hasConnectionError);
+
+  String? buildErrorToast() {
+    if (!hasErrors || cancelled) return null;
+    if (hasNativeLibraryError) {
+      return '内置签名组件加载失败，请重新安装或重启应用';
+    }
+    final failedSites = siteStats.values.where((s) => s.failed > 0).toList();
+    if (failedSites.length == 1 && succeededUsers > 0) {
+      final failed = failedSites.single;
+      final suffix = failed.succeeded > 0 ? '，其余已更新' : '，其余平台已更新';
+      if (failed.hasRateLimitError) {
+        return '${failed.siteName}触发限流校验$suffix';
+      }
+      if (failed.hasAuthError) {
+        return '${failed.siteName}登录凭证失效$suffix';
+      }
+      if (failed.hasTimeoutError && !failed.hasConnectionError) {
+        return '${failed.siteName}请求超时$suffix';
+      }
+      if (failed.hasNetworkError) {
+        return '${failed.siteName}网络连接失败$suffix';
+      }
+      if (failed.hasInvalidEndpointError) {
+        return '${failed.siteName}部分房间不存在或接口失效$suffix';
+      }
+      if (failed.hasParseError) {
+        return '${failed.siteName}数据解析异常$suffix';
+      }
+      return '${failed.siteName}刷新失败$suffix';
+    }
+    if (hasRateLimitError) {
+      return '平台接口限流或触发校验，请稍后重试';
+    }
+    if (hasAuthError) {
+      return '部分平台登录状态失效，请重新登录';
+    }
+    if (hasTimeoutError && !hasConnectionError) {
+      return '请求超时，部分关注状态未能更新';
+    }
+    if (hasNetworkError) {
+      return '网络连接异常，部分关注状态未能更新';
+    }
+    final sampleError = failedSites
+        .map((s) => s.firstError)
+        .whereType<Object>()
+        .firstOrNull;
+    return sampleError != null
+        ? formatUserFriendlyError(sampleError)
+        : '关注列表刷新失败，请稍后重试';
+  }
+}
+
 class FollowService extends GetxService with WidgetsBindingObserver {
   StreamSubscription<dynamic>? subscription;
+  StreamSubscription<NetworkTransition>? _networkTransitionSubscription;
   static FollowService get instance => Get.find<FollowService>();
 
   final StreamController _updatedListController = StreamController.broadcast();
@@ -52,12 +216,21 @@ class FollowService extends GetxService with WidgetsBindingObserver {
   /// 是否正在更新
   var updating = false.obs;
 
+  /// 最近一次状态刷新完成版本号，用于轻量刷新“开播了X小时Y分钟”时长文本。
+  final lastRefreshRevision = 0.obs;
+
+  @visibleForTesting
+  void Function(String message)? onRefreshToast;
+
   Timer? updateTimer;
   Timer? _foregroundDebounceTimer;
   Timer? _filterFlushTimer;
   DateTime? _lastRefreshCompletedAt;
   DateTime? _lastFilterFlushAt;
   bool _filterFlushPending = false;
+  Future<FollowRefreshSummary>? _activeStatusFuture;
+  Future<FollowRefreshSummary>? _activeManualFuture;
+  bool _inManualRefresh = false;
 
   /// UI 合并渲染节流窗口（leading 立即首帧 + trailing 50ms 合并重排）。
   Duration filterFlushInterval = const Duration(milliseconds: 50);
@@ -69,15 +242,24 @@ class FollowService extends GetxService with WidgetsBindingObserver {
   Duration foregroundRefreshCooldown = const Duration(seconds: 45);
 
   /// 抖音健康状态发包间隔与风控降级后的保守限流参数。
-  Duration douyinPacingDelay = Duration.zero;
-  Duration douyinThrottledPacingDelay = const Duration(milliseconds: 80);
+  Duration douyinPacingDelay = const Duration(milliseconds: 35);
+  Duration douyinThrottledPacingDelay = const Duration(milliseconds: 120);
   int douyinThrottledConcurrency = 2;
   List<Duration> douyinBackoffSteps = const [
-    Duration(milliseconds: 300),
-    Duration(milliseconds: 800),
-    Duration(milliseconds: 1500),
+    Duration(milliseconds: 400),
+    Duration(milliseconds: 900),
+    Duration(milliseconds: 1600),
   ];
   int douyinCircuitBreakerThreshold = 3;
+
+  /// 失败平台定向补偿重试配置（仅对失败平台与可恢复失败房间执行，已成功平台/房间不重复请求）。
+  int compensationMaxRounds = 2;
+  int compensationConcurrency = 2;
+  List<Duration> compensationBackoffSteps = const [
+    Duration(milliseconds: 450),
+    Duration(milliseconds: 1100),
+  ];
+  Duration maxCompensationRetryAfter = const Duration(seconds: 5);
 
   /// 可注入时钟，便于测试控制防抖、冷却与节流窗口。
   DateTime Function() clock = DateTime.now;
@@ -86,12 +268,31 @@ class FollowService extends GetxService with WidgetsBindingObserver {
 
   // A reload invalidates every outstanding response, including reloads without I/O.
   int _refreshRevision = 0;
+  Completer<void> _revisionCancelSignal = Completer<void>();
   bool _closed = false;
   bool _wasAway = false;
   bool _foregroundRefreshPending = false;
   FollowUserTag? _selectedTag;
   FollowUserTag? _activeFilter;
   final Map<FollowUser, Object> _statusRequests = Map.identity();
+
+  int _bumpRevision() {
+    if (!_revisionCancelSignal.isCompleted) {
+      _revisionCancelSignal.complete();
+    }
+    _revisionCancelSignal = Completer<void>();
+    return ++_refreshRevision;
+  }
+
+  Future<void> _delayForRevision(Duration delay, int revision) async {
+    if (delay <= Duration.zero || _closed || revision != _refreshRevision) {
+      return;
+    }
+    await Future.any<void>([
+      Future<void>.delayed(delay),
+      _revisionCancelSignal.future,
+    ]);
+  }
 
   void setActiveFilter(FollowUserTag? tag) {
     _activeFilter = tag;
@@ -103,6 +304,17 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     subscription = EventBus.instance.listen(Constant.kUpdateFollow, (p0) {
       loadData(updateStatus: updating.value || p0 == 0);
     });
+    if (Get.isRegistered<NetworkStatusService>()) {
+      _networkTransitionSubscription =
+          NetworkStatusService.instance.transitions.listen((transition) {
+        if (transition == NetworkTransition.reconnected ||
+            transition == NetworkTransition.switchedToWifi ||
+            transition == NetworkTransition.switchedToCellular) {
+          core_http.HttpClient.instance.resetConnections();
+          Log.i('网络环境变化（${transition.name}），已重置底层连接池');
+        }
+      });
+    }
     initTimer();
     super.onInit();
   }
@@ -113,17 +325,41 @@ class FollowService extends GetxService with WidgetsBindingObserver {
       _wasAway = true;
       _foregroundDebounceTimer?.cancel();
       _foregroundDebounceTimer = null;
+      if (state == AppLifecycleState.paused ||
+          state == AppLifecycleState.hidden) {
+        final keepPolling = Get.isRegistered<AppSettingsController>() &&
+            AppSettingsController.instance.liveNotificationEnable.value;
+        if (!keepPolling) {
+          updateTimer?.cancel();
+          updateTimer = null;
+        }
+      }
       return;
     }
     if (!_wasAway) return;
     _wasAway = false;
+    if (Get.isRegistered<AppSettingsController>() &&
+        AppSettingsController.instance.autoUpdateFollowEnable.value &&
+        updateTimer == null) {
+      initTimer();
+    }
     // 桌面窗口重新获得焦点、手机从后台返回共用同一入口。
     // 防抖合并连续切回，并在 45s 冷却期内跳过冗余状态请求；进行中的刷新不打断。
-    if (_closed || updating.value || _foregroundRefreshPending) return;
+    if (_closed ||
+        updating.value ||
+        _foregroundRefreshPending ||
+        _activeManualFuture != null) {
+      return;
+    }
     _foregroundDebounceTimer?.cancel();
     _foregroundDebounceTimer = Timer(foregroundRefreshDebounce, () {
       _foregroundDebounceTimer = null;
-      if (_closed || updating.value || _foregroundRefreshPending) return;
+      if (_closed ||
+          updating.value ||
+          _foregroundRefreshPending ||
+          _activeManualFuture != null) {
+        return;
+      }
       final lastCompleted = _lastRefreshCompletedAt;
       if (lastCompleted != null &&
           clock().difference(lastCompleted) < foregroundRefreshCooldown) {
@@ -216,7 +452,7 @@ class FollowService extends GetxService with WidgetsBindingObserver {
             minutes:
                 AppSettingsController.instance.autoUpdateFollowDuration.value),
         (timer) {
-          if (_closed || updating.value) return;
+          if (_closed || updating.value || _activeManualFuture != null) return;
           Log.logPrint("Update Follow Timer");
           loadData();
         },
@@ -268,13 +504,87 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     }
   }
 
+  void _showRefreshToast(String? message) {
+    if (message == null || message.trim().isEmpty) return;
+    final hook = onRefreshToast;
+    if (hook != null) {
+      hook(message);
+      return;
+    }
+    try {
+      SmartDialog.showToast(message);
+    } catch (_) {
+      // 无 UI 宿主（如纯逻辑单元测试）下忽略 Toast 展示。
+    }
+  }
+
+  /// 手动刷新关注列表与实时开播状态：
+  /// - 点击瞬间设置 [updating]=true，立即提供动画反馈；
+  /// - 并发重复点击复用同一进行中任务，防止请求堆积；
+  /// - 强制走网络实时拉取并等待首轮状态结果完成，单平台异常不阻塞其他平台；
+  /// - 无论成功、失败或取消均确保释放刷新状态锁。
+  Future<FollowRefreshSummary> refreshManual({bool showErrorToast = true}) {
+    final activeManual = _activeManualFuture;
+    if (activeManual != null) {
+      return activeManual;
+    }
+    final operation = _performManualRefresh(showErrorToast: showErrorToast);
+    _activeManualFuture = operation;
+    operation.whenComplete(() {
+      if (identical(_activeManualFuture, operation)) {
+        _activeManualFuture = null;
+      }
+    });
+    return operation;
+  }
+
+  Future<FollowRefreshSummary> _performManualRefresh({
+    required bool showErrorToast,
+  }) async {
+    if (_closed) return FollowRefreshSummary.empty;
+    updating.value = true;
+    _inManualRefresh = true;
+    try {
+      final previousStatusFuture = _activeStatusFuture;
+      await loadData(updateStatus: true);
+      final statusFuture = _activeStatusFuture;
+      final FollowRefreshSummary summary;
+      if (statusFuture != null &&
+          !identical(statusFuture, previousStatusFuture)) {
+        summary = await statusFuture;
+      } else {
+        summary = FollowRefreshSummary.empty;
+      }
+      if (showErrorToast &&
+          !_closed &&
+          !summary.cancelled &&
+          summary.hasErrors) {
+        _showRefreshToast(summary.buildErrorToast());
+      }
+      return summary;
+    } catch (error, stackTrace) {
+      Log.e('手动刷新关注列表失败: $error', stackTrace);
+      if (showErrorToast && !_closed) {
+        _showRefreshToast(formatUserFriendlyError(error));
+      }
+      return FollowRefreshSummary.empty;
+    } finally {
+      _inManualRefresh = false;
+      if (_closed || _activeStatusFuture == null || followList.isEmpty) {
+        updating.value = false;
+      }
+    }
+  }
+
   Future<void> loadData({bool updateStatus = true}) async {
-    final revision = ++_refreshRevision;
+    final revision = _bumpRevision();
     _filterFlushTimer?.cancel();
     _filterFlushTimer = null;
     _filterFlushPending = false;
     updatedCount = 0;
-    updating.value = false;
+    if (!_inManualRefresh || !updateStatus) {
+      updating.value = false;
+    }
     await DBService.instance.normalizeFollowTags();
     if (_closed || revision != _refreshRevision) return;
     followList.assignAll(DBService.instance.getFollowList());
@@ -283,6 +593,7 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     // Empty and cache-only reloads must publish the same coherent snapshot.
     filterData();
     if (followList.isEmpty) {
+      updating.value = false;
       await _saveStatusSnapshot();
     } else if (updateStatus) {
       startUpdateStatus();
@@ -295,12 +606,11 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     var userSetting =
         AppSettingsController.instance.updateFollowThreadCount.value;
 
-    // 如果用户设置为 0，则自动根据 CPU 核心数计算
+    // 如果用户设置为 0，则自动根据 CPU 核心数计算，并限制全局总并发防止跨平台集中突发请求
     if (userSetting == 0) {
       var cpuCount = Platform.numberOfProcessors;
-      // HTTP/2 多路复用 + 异步高并发 I/O，适当放大工作池上限到 24。
-      var optimal = cpuCount * 3;
-      return optimal.clamp(8, 24);
+      var optimal = cpuCount * 2;
+      return optimal.clamp(6, 16);
     }
 
     return userSetting;
@@ -327,9 +637,9 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     return result;
   }
 
-  static const _statusTimeout = Duration(seconds: 4);
-  static const _batchStatusTimeout = Duration(seconds: 6);
-  static const _detailsTimeout = Duration(seconds: 4);
+  static const _statusTimeout = Duration(seconds: 8);
+  static const _batchStatusTimeout = Duration(seconds: 10);
+  static const _detailsTimeout = Duration(seconds: 6);
 
   /// 启动时预热各平台连接池与匿名 Cookie，跳过首轮查询握手损耗。
   Future<void> warmupNetwork() async {
@@ -376,8 +686,19 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     }
   }
 
-  Future<void> startUpdateStatus() async {
-    final revision = ++_refreshRevision;
+  Future<FollowRefreshSummary> startUpdateStatus() {
+    final revision = _bumpRevision();
+    final future = _runUpdateStatus(revision);
+    _activeStatusFuture = future;
+    future.whenComplete(() {
+      if (identical(_activeStatusFuture, future)) {
+        _activeStatusFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<FollowRefreshSummary> _runUpdateStatus(int revision) async {
     updatedCount = 0;
     _lastFilterFlushAt = null;
     final ordered = prioritizeFollowUsers(
@@ -385,7 +706,7 @@ class FollowService extends GetxService with WidgetsBindingObserver {
       activeFilter: _activeFilter ?? _selectedTag,
     );
     updating.value = ordered.isNotEmpty;
-    if (_closed || ordered.isEmpty) return;
+    if (_closed || ordered.isEmpty) return FollowRefreshSummary.empty;
 
     final globalCap = getOptimalConcurrency().clamp(1, ordered.length);
     final isMobile = isMobilePlatform;
@@ -414,6 +735,7 @@ class FollowService extends GetxService with WidgetsBindingObserver {
       grouped.putIfAbsent(item.siteId, () => <FollowUser>[]).add(item);
     }
 
+    final siteStats = <String, FollowSiteRefreshStats>{};
     final runners = <Future<void>>[];
     for (final entry in grouped.entries) {
       final siteId = entry.key;
@@ -421,51 +743,120 @@ class FollowService extends GetxService with WidgetsBindingObserver {
       final site = Sites.allSites[siteId];
       if (site == null) continue;
       final source = site.liveSite;
+      final stats = FollowSiteRefreshStats(
+        siteId: siteId,
+        siteName: site.name,
+        total: items.length,
+      );
+      siteStats[siteId] = stats;
 
-      if (source.supportsFollowStatusBatch) {
-        runners.add(_runBatchSiteStatusQueue(
-          siteId: siteId,
-          site: site,
-          source: source,
-          items: items,
-          revision: revision,
-          globalCap: globalCap,
-          isMobile: isMobile,
-          details: details,
-          dirtyFollows: dirtyFollows,
-        ));
-      } else if (siteId == Constant.kDouyin) {
-        runners.add(_runDouyinSiteStatusQueue(
-          items: items,
-          revision: revision,
-          globalCap: globalCap,
-          isMobile: isMobile,
-          details: details,
-          dirtyFollows: dirtyFollows,
-        ));
-      } else {
-        runners.add(_runSingleSiteStatusQueue(
-          siteId: siteId,
-          items: items,
-          revision: revision,
-          globalCap: globalCap,
-          isMobile: isMobile,
-          details: details,
-          dirtyFollows: dirtyFollows,
-        ));
+      Future<void> runSiteQueue() async {
+        final siteWatch = Stopwatch()..start();
+        try {
+          if (source.supportsFollowStatusBatch) {
+            await _runBatchSiteStatusQueue(
+              siteId: siteId,
+              site: site,
+              source: source,
+              items: items,
+              revision: revision,
+              globalCap: globalCap,
+              isMobile: isMobile,
+              details: details,
+              dirtyFollows: dirtyFollows,
+              stats: stats,
+            );
+          } else if (siteId == Constant.kDouyin) {
+            await _runDouyinSiteStatusQueue(
+              items: items,
+              revision: revision,
+              globalCap: globalCap,
+              isMobile: isMobile,
+              details: details,
+              dirtyFollows: dirtyFollows,
+              stats: stats,
+            );
+          } else {
+            await _runSingleSiteStatusQueue(
+              siteId: siteId,
+              items: items,
+              revision: revision,
+              globalCap: globalCap,
+              isMobile: isMobile,
+              details: details,
+              dirtyFollows: dirtyFollows,
+              stats: stats,
+            );
+          }
+        } catch (error, stackTrace) {
+          Log.e('平台 ${site.name} 关注状态刷新异常: $error', stackTrace);
+          final remaining = items.length - (stats.succeeded + stats.failed);
+          if (remaining > 0) {
+            stats.recordRemainingFailures(remaining, error);
+          } else if (stats.failed == 0) {
+            stats.recordFailure(error);
+          }
+        } finally {
+          siteWatch.stop();
+          stats.elapsedMs = siteWatch.elapsedMilliseconds;
+        }
+      }
+
+      runners.add(runSiteQueue());
+    }
+
+    var cancelled = false;
+    var stageOneReleased = false;
+    final refreshWatch = Stopwatch()..start();
+    try {
+      await Future.wait(runners);
+      refreshWatch.stop();
+      cancelled = _closed || revision != _refreshRevision;
+      if (!cancelled) {
+        try {
+          await flushDirtyFollows();
+        } catch (error, stackTrace) {
+          Log.e('保存关注元数据失败: $error', stackTrace);
+        }
+        lastRefreshRevision.value++;
+        _flushPendingFilterIfNeeded();
+        updating.value = false;
+        stageOneReleased = true;
+        _lastRefreshCompletedAt = clock();
+        final summaryParts = siteStats.values.map((s) {
+          final buf = StringBuffer(
+            '${s.siteId}:${s.succeeded}/${s.total}(${s.elapsedMs}ms',
+          );
+          if (s.recovered > 0) {
+            buf.write(',recovered=${s.recovered},rounds=${s.compensationRounds}');
+          }
+          if (s.failed > 0) {
+            buf.write(
+              ',failed=${s.failed},kind=${s.primaryErrorKind?.name ?? 'unknown'}',
+            );
+          }
+          buf.write(')');
+          return buf.toString();
+        }).join(' | ');
+        final hasAnyFailure = siteStats.values.any((s) => s.failed > 0);
+        final telemetry =
+            '[FollowRefresh] 完成 ${refreshWatch.elapsedMilliseconds}ms: $summaryParts';
+        if (hasAnyFailure) {
+          Log.w(telemetry);
+        } else {
+          Log.i(telemetry);
+        }
+      }
+    } finally {
+      if (refreshWatch.isRunning) refreshWatch.stop();
+      if (!stageOneReleased && (_closed || revision == _refreshRevision)) {
+        updating.value = false;
       }
     }
 
-    await Future.wait(runners);
-    if (!_closed && revision == _refreshRevision) {
-      await flushDirtyFollows();
-      _flushPendingFilterIfNeeded();
-      updating.value = false;
-      _lastRefreshCompletedAt = clock();
-    }
-
+    final ranDetails = details.isNotEmpty;
     // Keep catalog, authentication and playback requests out of the status queue.
-    if (details.isNotEmpty) {
+    if (ranDetails) {
       final detailConcurrency = globalCap.clamp(1, details.length);
       Future<void> detailWorker() async {
         while (details.isNotEmpty) {
@@ -482,7 +873,14 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     }
 
     if (!_closed && revision == _refreshRevision) {
-      await flushDirtyFollows();
+      try {
+        await flushDirtyFollows();
+      } catch (error, stackTrace) {
+        Log.e('保存关注详情元数据失败: $error', stackTrace);
+      }
+      if (ranDetails) {
+        lastRefreshRevision.value++;
+      }
       _flushPendingFilterIfNeeded();
       _lastRefreshCompletedAt = clock();
       await _saveStatusSnapshot();
@@ -491,6 +889,20 @@ class FollowService extends GetxService with WidgetsBindingObserver {
             .handleFollowRefreshCompleted(followList.toList()));
       }
     }
+
+    final totalUsers =
+        siteStats.values.fold<int>(0, (sum, entry) => sum + entry.total);
+    final succeededUsers =
+        siteStats.values.fold<int>(0, (sum, entry) => sum + entry.succeeded);
+    final failedUsers =
+        siteStats.values.fold<int>(0, (sum, entry) => sum + entry.failed);
+    return FollowRefreshSummary(
+      totalUsers: totalUsers,
+      succeededUsers: succeededUsers,
+      failedUsers: failedUsers,
+      siteStats: siteStats,
+      cancelled: cancelled,
+    );
   }
 
   Future<void> _runSingleSiteStatusQueue({
@@ -501,6 +913,7 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     required bool isMobile,
     required Queue<Future<void> Function()> details,
     required Map<String, FollowUser> dirtyFollows,
+    FollowSiteRefreshStats? stats,
   }) async {
     final queue = Queue<FollowUser>.from(items);
     final concurrency = followSiteConcurrency(
@@ -508,21 +921,68 @@ class FollowService extends GetxService with WidgetsBindingObserver {
       globalCap: globalCap,
       isMobile: isMobile,
     );
+    final retryableFailures = <({FollowUser item, Object error})>[];
+    var stopOnNativeError = false;
+    Object? lastFailure;
     await runFollowQueueWorkers<FollowUser>(
       queue: queue,
       concurrency: concurrency,
-      isCancelled: () => _closed || revision != _refreshRevision,
+      isCancelled: () =>
+          _closed || revision != _refreshRevision || stopOnNativeError,
       task: (item) async {
         final task = await _readLiveStatus(
           item,
           revision,
           requireListed: true,
           dirtyFollows: dirtyFollows,
+          onOutcome: (success, error) {
+            if (success) {
+              stats?.recordSuccess();
+            } else if (error != null) {
+              lastFailure = error;
+              if (isNativeLibraryError(error)) {
+                stats?.recordFailure(error);
+                if (!stopOnNativeError) {
+                  stopOnNativeError = true;
+                  Log.e(
+                    '$siteId 签名原生运行库加载失败，跳过本轮剩余房间: $error',
+                    StackTrace.current,
+                  );
+                }
+              } else if (isRetryableError(error) &&
+                  compensationMaxRounds > 0) {
+                retryableFailures.add((item: item, error: error));
+              } else {
+                stats?.recordFailure(error);
+              }
+            }
+          },
         );
         if (task != null) details.add(task);
+        if (stopOnNativeError && queue.isNotEmpty && lastFailure != null) {
+          stats?.recordRemainingFailures(queue.length, lastFailure!);
+          queue.clear();
+        }
         if (_closed || revision != _refreshRevision) return;
         updatedCount++;
       },
+    );
+
+    if (retryableFailures.isEmpty) return;
+    if (_closed || revision != _refreshRevision || stopOnNativeError) {
+      for (final entry in retryableFailures) {
+        stats?.recordFailure(entry.error);
+      }
+      return;
+    }
+
+    await _runRoomCompensationRounds(
+      siteId: siteId,
+      initialFailures: retryableFailures,
+      revision: revision,
+      details: details,
+      dirtyFollows: dirtyFollows,
+      stats: stats,
     );
   }
 
@@ -533,6 +993,7 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     required bool isMobile,
     required Queue<Future<void> Function()> details,
     required Map<String, FollowUser> dirtyFollows,
+    FollowSiteRefreshStats? stats,
   }) async {
     final queue = Queue<FollowUser>.from(items);
     final concurrency = followSiteConcurrency(
@@ -548,21 +1009,29 @@ class FollowService extends GetxService with WidgetsBindingObserver {
       circuitBreakerThreshold: douyinCircuitBreakerThreshold,
       clock: clock,
     );
+    final retryableFailures = <({FollowUser item, Object error})>[];
+    var stopOnNativeError = false;
+    Object? lastFailure;
     try {
       final workerCount = concurrency.clamp(1, queue.length);
       await Future.wait(List.generate(workerCount, (workerIndex) async {
         while (!_closed &&
             revision == _refreshRevision &&
             queue.isNotEmpty &&
-            !guard.isCircuitOpen) {
+            !guard.isCircuitOpen &&
+            !stopOnNativeError) {
           final allowed = await guard.acquireSlot(
-            isCancelled: () => _closed || revision != _refreshRevision,
+            isCancelled: () =>
+                _closed ||
+                revision != _refreshRevision ||
+                stopOnNativeError,
             workerIndex: workerIndex,
           );
           if (!allowed ||
               _closed ||
               revision != _refreshRevision ||
-              queue.isEmpty) {
+              queue.isEmpty ||
+              stopOnNativeError) {
             break;
           }
           final item = queue.removeFirst();
@@ -574,18 +1043,174 @@ class FollowService extends GetxService with WidgetsBindingObserver {
             onOutcome: (success, error) {
               if (success) {
                 guard.recordSuccess();
-              } else if (error != null && guard.recordError(error)) {
-                Log.w('抖音关注刷新连续命中风控/限流，本轮熔断跳过剩余 ${queue.length} 个房间');
+                stats?.recordSuccess();
+              } else if (error != null) {
+                lastFailure = error;
+                if (isNativeLibraryError(error)) {
+                  stats?.recordFailure(error);
+                  if (!stopOnNativeError) {
+                    stopOnNativeError = true;
+                    Log.e('抖音签名原生运行库加载失败，跳过本轮剩余房间: $error', StackTrace.current);
+                  }
+                } else {
+                  if (guard.recordError(error)) {
+                    Log.w('抖音关注刷新连续命中风控/限流，本轮熔断跳过剩余 ${queue.length} 个房间');
+                  }
+                  if (!guard.isCircuitOpen &&
+                      isRetryableError(error) &&
+                      compensationMaxRounds > 0) {
+                    retryableFailures.add((item: item, error: error));
+                  } else {
+                    stats?.recordFailure(error);
+                  }
+                }
               }
             },
           );
           if (task != null) details.add(task);
+          if ((stopOnNativeError || guard.isCircuitOpen) &&
+              queue.isNotEmpty &&
+              lastFailure != null) {
+            stats?.recordRemainingFailures(queue.length, lastFailure!);
+            queue.clear();
+          }
           if (_closed || revision != _refreshRevision) return;
           updatedCount++;
         }
       }));
+
+      if (retryableFailures.isNotEmpty) {
+        if (_closed ||
+            revision != _refreshRevision ||
+            stopOnNativeError ||
+            guard.isCircuitOpen) {
+          for (final entry in retryableFailures) {
+            stats?.recordFailure(entry.error);
+          }
+        } else {
+          await _runRoomCompensationRounds(
+            siteId: Constant.kDouyin,
+            initialFailures: retryableFailures,
+            revision: revision,
+            details: details,
+            dirtyFollows: dirtyFollows,
+            stats: stats,
+            douyinGuard: guard,
+          );
+        }
+      }
     } finally {
       guard.dispose();
+    }
+  }
+
+  Future<void> _runRoomCompensationRounds({
+    required String siteId,
+    required List<({FollowUser item, Object error})> initialFailures,
+    required int revision,
+    required Queue<Future<void> Function()> details,
+    required Map<String, FollowUser> dirtyFollows,
+    required FollowSiteRefreshStats? stats,
+    DouyinRateLimitGuard? douyinGuard,
+  }) async {
+    var pending = List<({FollowUser item, Object error})>.from(initialFailures);
+    for (var round = 0;
+        round < compensationMaxRounds &&
+            pending.isNotEmpty &&
+            !_closed &&
+            revision == _refreshRevision;
+        round++) {
+      if (douyinGuard?.isCircuitOpen == true) break;
+      stats?.compensationRounds++;
+
+      var wait = compensationBackoffSteps.isNotEmpty
+          ? compensationBackoffSteps[
+              round.clamp(0, compensationBackoffSteps.length - 1)]
+          : Duration.zero;
+      for (final entry in pending) {
+        final hint = extractRetryAfter(entry.error);
+        if (hint != null && hint > wait) {
+          wait = hint > maxCompensationRetryAfter
+              ? maxCompensationRetryAfter
+              : hint;
+        }
+      }
+      await _delayForRevision(wait, revision);
+      if (_closed || revision != _refreshRevision) break;
+
+      final queue = Queue<FollowUser>.from(pending.map((e) => e.item));
+      final nextPending = <({FollowUser item, Object error})>[];
+      var stopOnNative = false;
+      Object? lastFailure;
+      final workerLimit = douyinGuard != null
+          ? compensationConcurrency.clamp(1, douyinThrottledConcurrency)
+          : compensationConcurrency.clamp(1, queue.length);
+
+      await Future.wait(
+        List.generate(workerLimit.clamp(1, queue.length), (workerIndex) async {
+          while (!_closed &&
+              revision == _refreshRevision &&
+              queue.isNotEmpty &&
+              !stopOnNative &&
+              !(douyinGuard?.isCircuitOpen ?? false)) {
+            if (douyinGuard != null) {
+              final allowed = await douyinGuard.acquireSlot(
+                isCancelled: () =>
+                    _closed || revision != _refreshRevision || stopOnNative,
+                workerIndex: workerIndex,
+              );
+              if (!allowed ||
+                  _closed ||
+                  revision != _refreshRevision ||
+                  queue.isEmpty ||
+                  stopOnNative) {
+                break;
+              }
+            }
+            final item = queue.removeFirst();
+            final task = await _readLiveStatus(
+              item,
+              revision,
+              requireListed: true,
+              dirtyFollows: dirtyFollows,
+              onOutcome: (success, error) {
+                if (success) {
+                  douyinGuard?.recordSuccess();
+                  stats?.recordRecovered();
+                } else if (error != null) {
+                  lastFailure = error;
+                  if (isNativeLibraryError(error)) {
+                    stats?.recordFailure(error);
+                    if (!stopOnNative) stopOnNative = true;
+                  } else {
+                    douyinGuard?.recordError(error);
+                    if (isRetryableError(error) &&
+                        !(douyinGuard?.isCircuitOpen ?? false)) {
+                      nextPending.add((item: item, error: error));
+                    } else {
+                      stats?.recordFailure(error);
+                    }
+                  }
+                }
+              },
+            );
+            if (task != null) details.add(task);
+            if ((stopOnNative || (douyinGuard?.isCircuitOpen ?? false)) &&
+                queue.isNotEmpty &&
+                lastFailure != null) {
+              stats?.recordRemainingFailures(queue.length, lastFailure!);
+              queue.clear();
+            }
+          }
+        }),
+      );
+
+      pending = nextPending;
+      if (stopOnNative) break;
+    }
+
+    for (final unresolved in pending) {
+      stats?.recordFailure(unresolved.error);
     }
   }
 
@@ -599,6 +1224,7 @@ class FollowService extends GetxService with WidgetsBindingObserver {
     required bool isMobile,
     required Queue<Future<void> Function()> details,
     required Map<String, FollowUser> dirtyFollows,
+    FollowSiteRefreshStats? stats,
   }) async {
     const chunkSize = BiliBiliSite.kFollowBatchSize;
     final chunks = Queue<List<FollowUser>>();
@@ -606,87 +1232,168 @@ class FollowService extends GetxService with WidgetsBindingObserver {
       final end = (i + chunkSize) > items.length ? items.length : i + chunkSize;
       chunks.add(items.sublist(i, end));
     }
-    final batchWorkers = (globalCap < 4 ? globalCap : 4).clamp(1, chunks.length);
+    final batchWorkers = (globalCap < 2 ? globalCap : 2).clamp(1, chunks.length);
     final missing = <FollowUser>[];
+    final failedChunks = <({List<FollowUser> chunk, Object error})>[];
     final database = DBService.instance;
+
+    Future<void> executeChunk(
+      List<FollowUser> chunk, {
+      required bool isCompensation,
+      required void Function(Object error) onChunkError,
+    }) async {
+      final guards = <({FollowUser item, Object request, FollowUser? stored})>[];
+      final queryRoomIds = <String>[];
+      for (final item in chunk) {
+        final request = Object();
+        _statusRequests[item] = request;
+        final storedItem = database.followBox.get(item.id);
+        guards.add((item: item, request: request, stored: storedItem));
+        queryRoomIds.add(item.roomId);
+      }
+
+      void releaseAll() {
+        for (final guard in guards) {
+          if (identical(_statusRequests[guard.item], guard.request)) {
+            _statusRequests.remove(guard.item);
+          }
+        }
+      }
+
+      final Map<String, LiveFollowStatus> batchMap;
+      try {
+        batchMap = await source
+            .getFollowStatusBatch(roomIds: queryRoomIds)
+            .timeout(_batchStatusTimeout);
+      } catch (error, stackTrace) {
+        releaseAll();
+        Log.e('批量刷新关注状态失败($siteId): $error', stackTrace);
+        onChunkError(error);
+        return;
+      }
+
+      for (final guard in guards) {
+        void finish() {
+          if (identical(_statusRequests[guard.item], guard.request)) {
+            _statusRequests.remove(guard.item);
+          }
+        }
+
+        bool isCurrent() =>
+            !_closed &&
+            revision == _refreshRevision &&
+            identical(_statusRequests[guard.item], guard.request) &&
+            guard.stored != null &&
+            database.followBox.isOpen &&
+            identical(database.followBox.get(guard.item.id), guard.stored) &&
+            followList.any((entry) => identical(entry, guard.item));
+
+        if (_closed || revision != _refreshRevision) {
+          finish();
+          continue;
+        }
+
+        final status = batchMap[guard.item.roomId];
+        if (status == null) {
+          final shouldFallback = isCurrent();
+          finish();
+          if (shouldFallback) {
+            missing.add(guard.item);
+          }
+          continue;
+        }
+
+        final task = await _applyFollowStatus(
+          item: guard.item,
+          revision: revision,
+          source: source,
+          site: site,
+          storedItem: guard.stored,
+          database: database,
+          status: status,
+          isCurrent: isCurrent,
+          finish: finish,
+          dirtyFollows: dirtyFollows,
+          flushImmediate: false,
+        );
+        if (task != null) details.add(task);
+        if (!_closed && revision == _refreshRevision) {
+          if (isCompensation) {
+            stats?.recordRecovered();
+          } else {
+            stats?.recordSuccess();
+          }
+          updatedCount++;
+        }
+      }
+
+      if (!_closed && revision == _refreshRevision) {
+        _flushPendingFilterIfNeeded();
+      }
+    }
 
     await Future.wait(List.generate(batchWorkers, (_) async {
       while (!_closed && revision == _refreshRevision && chunks.isNotEmpty) {
         final chunk = chunks.removeFirst();
-        final guards = <({FollowUser item, Object request, FollowUser? stored})>[];
-        final queryRoomIds = <String>[];
-        for (final item in chunk) {
-          final request = Object();
-          _statusRequests[item] = request;
-          final storedItem = database.followBox.get(item.id);
-          guards.add((item: item, request: request, stored: storedItem));
-          queryRoomIds.add(item.roomId);
-        }
-
-        Map<String, LiveFollowStatus> batchMap = const {};
-        try {
-          batchMap = await source
-              .getFollowStatusBatch(roomIds: queryRoomIds)
-              .timeout(_batchStatusTimeout);
-        } catch (error) {
-          Log.logPrint(error);
-        }
-
-        for (final guard in guards) {
-          void finish() {
-            if (identical(_statusRequests[guard.item], guard.request)) {
-              _statusRequests.remove(guard.item);
+        await executeChunk(
+          chunk,
+          isCompensation: false,
+          onChunkError: (error) {
+            if (isRetryableError(error) && compensationMaxRounds > 0) {
+              failedChunks.add((chunk: chunk, error: error));
+            } else {
+              stats?.recordRemainingFailures(chunk.length, error);
             }
-          }
-
-          bool isCurrent() =>
-              !_closed &&
-              revision == _refreshRevision &&
-              identical(_statusRequests[guard.item], guard.request) &&
-              guard.stored != null &&
-              database.followBox.isOpen &&
-              identical(database.followBox.get(guard.item.id), guard.stored) &&
-              followList.any((entry) => identical(entry, guard.item));
-
-          if (_closed || revision != _refreshRevision) {
-            finish();
-            continue;
-          }
-
-          final status = batchMap[guard.item.roomId];
-          if (status == null) {
-            final shouldFallback = isCurrent();
-            finish();
-            if (shouldFallback) {
-              missing.add(guard.item);
-            }
-            continue;
-          }
-
-          final task = await _applyFollowStatus(
-            item: guard.item,
-            revision: revision,
-            source: source,
-            site: site,
-            storedItem: guard.stored,
-            database: database,
-            status: status,
-            isCurrent: isCurrent,
-            finish: finish,
-            dirtyFollows: dirtyFollows,
-            flushImmediate: false,
-          );
-          if (task != null) details.add(task);
-          if (!_closed && revision == _refreshRevision) {
-            updatedCount++;
-          }
-        }
-
-        if (!_closed && revision == _refreshRevision) {
-          _flushPendingFilterIfNeeded();
-        }
+          },
+        );
       }
     }));
+
+    var pendingChunks =
+        List<({List<FollowUser> chunk, Object error})>.from(failedChunks);
+    for (var round = 0;
+        round < compensationMaxRounds &&
+            pendingChunks.isNotEmpty &&
+            !_closed &&
+            revision == _refreshRevision;
+        round++) {
+      stats?.compensationRounds++;
+      var wait = compensationBackoffSteps.isNotEmpty
+          ? compensationBackoffSteps[
+              round.clamp(0, compensationBackoffSteps.length - 1)]
+          : Duration.zero;
+      for (final entry in pendingChunks) {
+        final hint = extractRetryAfter(entry.error);
+        if (hint != null && hint > wait) {
+          wait = hint > maxCompensationRetryAfter
+              ? maxCompensationRetryAfter
+              : hint;
+        }
+      }
+      await _delayForRevision(wait, revision);
+      if (_closed || revision != _refreshRevision) break;
+
+      final nextChunks = <({List<FollowUser> chunk, Object error})>[];
+      for (final entry in pendingChunks) {
+        if (_closed || revision != _refreshRevision) break;
+        await executeChunk(
+          entry.chunk,
+          isCompensation: true,
+          onChunkError: (error) {
+            if (isRetryableError(error)) {
+              nextChunks.add((chunk: entry.chunk, error: error));
+            } else {
+              stats?.recordRemainingFailures(entry.chunk.length, error);
+            }
+          },
+        );
+      }
+      pendingChunks = nextChunks;
+    }
+
+    for (final unresolved in pendingChunks) {
+      stats?.recordRemainingFailures(unresolved.chunk.length, unresolved.error);
+    }
 
     if (missing.isNotEmpty && !_closed && revision == _refreshRevision) {
       await _runSingleSiteStatusQueue(
@@ -697,6 +1404,7 @@ class FollowService extends GetxService with WidgetsBindingObserver {
         isMobile: isMobile,
         details: details,
         dirtyFollows: dirtyFollows,
+        stats: stats,
       );
     }
   }
@@ -763,10 +1471,10 @@ class FollowService extends GetxService with WidgetsBindingObserver {
       );
       handedOffToDetail = task != null;
       return task;
-    } catch (error) {
+    } catch (error, stackTrace) {
       onOutcome?.call(false, error);
       // A transient failure is not evidence that a previously live room ended.
-      Log.logPrint(error);
+      Log.e('关注状态查询失败(${item.siteId}/${item.roomId}): $error', stackTrace);
       return null;
     } finally {
       if (!handedOffToDetail) finish();
@@ -1166,7 +1874,9 @@ class FollowService extends GetxService with WidgetsBindingObserver {
   void onClose() {
     WidgetsBinding.instance.removeObserver(this);
     _closed = true;
-    _refreshRevision++;
+    _bumpRevision();
+    unawaited(_networkTransitionSubscription?.cancel());
+    _networkTransitionSubscription = null;
     _foregroundDebounceTimer?.cancel();
     _foregroundDebounceTimer = null;
     _filterFlushTimer?.cancel();

@@ -40,12 +40,15 @@ class SettingsNumber extends StatelessWidget {
           ? null
           : Text(
               subtitle!,
-              style: Get.textTheme.bodySmall!.copyWith(color: Colors.grey),
+              style: Get.textTheme.bodySmall!
+                  .copyWith(color: AppColors.secondaryText(context)),
             ),
       contentPadding: AppStyle.edgeInsetsL16.copyWith(right: 12),
       trailing: Container(
         decoration: BoxDecoration(
-          color: Colors.grey.withAlpha(25),
+          color: Theme.of(context).brightness == Brightness.dark
+              ? Colors.grey.withAlpha(25)
+              : AppColors.lightHover,
           borderRadius: AppStyle.radius24,
         ),
         height: 36,
@@ -75,7 +78,7 @@ class SettingsNumber extends StatelessWidget {
               style: Theme.of(context)
                   .textTheme
                   .bodyMedium!
-                  .copyWith(color: Colors.grey),
+                  .copyWith(color: AppColors.secondaryText(context)),
             ),
             IconButton(
               padding: AppStyle.edgeInsetsA4,

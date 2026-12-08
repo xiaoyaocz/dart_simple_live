@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:simple_live_app/app/controller/base_controller.dart';
 import 'package:simple_live_app/app/sites.dart';
+import 'package:simple_live_app/app/utils/error_message_formatter.dart';
+import 'package:simple_live_app/services/offline_snapshot_cache.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 
 class HomeListController extends BasePageController<LiveRoomItem> {
@@ -29,25 +33,70 @@ class HomeListController extends BasePageController<LiveRoomItem> {
     _loadFailed = false;
     pageError.value = false;
     pageEmpty.value = false;
-    pageLoadding.value = page == 1;
+    final request = getData(page, pageSize);
+    var requestSettled = false;
+    if (page == 1 && list.isEmpty && OfflineSnapshotCache.instance.enabled) {
+      unawaited(
+        OfflineSnapshotCache.instance.loadHomeRooms(site.id).then((cached) {
+          if (!_closed &&
+              !requestSettled &&
+              list.isEmpty &&
+              cached.isNotEmpty) {
+            list.value = cached;
+            pageLoadding.value = false;
+          }
+        }),
+      );
+    }
+    pageLoadding.value = page == 1 && list.isEmpty;
     try {
-      final result = await getData(page, pageSize);
+      final result = await request;
+      requestSettled = true;
       if (_closed) return;
-      // Deduplicate in O(existing + incoming) time. Recommendation feeds can
-      // repeat a batch or filter every room in one batch as offline. Allow a
-      // small gap, but stop after three no-progress pages to bound requests.
-      final seen = list.map((room) => room.roomId).toSet();
-      final added = result.where((room) => seen.add(room.roomId)).toList();
-      list.addAll(added);
+      if (page == 1) {
+        list.value = result;
+        _noProgressPages = result.isEmpty ? 1 : 0;
+        if (result.isNotEmpty && OfflineSnapshotCache.instance.enabled) {
+          unawaited(
+              OfflineSnapshotCache.instance.saveHomeRooms(site.id, result));
+        }
+      } else {
+        // Deduplicate in O(existing + incoming) time. Recommendation feeds can
+        // repeat a batch or filter every room in one batch as offline. Allow a
+        // small gap, but stop after three no-progress pages to bound requests.
+        final seen = list.map((room) => room.roomId).toSet();
+        final added = result.where((room) => seen.add(room.roomId)).toList();
+        list.addAll(added);
+        _noProgressPages = added.isEmpty ? _noProgressPages + 1 : 0;
+      }
       currentPage = page + 1;
-      _noProgressPages = added.isEmpty ? _noProgressPages + 1 : 0;
       _hasNext = _hasNext && _noProgressPages < 3;
       canLoadMore.value = _hasNext;
       pageEmpty.value = list.isEmpty;
     } catch (error) {
+      requestSettled = true;
       if (_closed) return;
       _loadFailed = true;
-      handleError(error, showPageError: page == 1);
+      if (page == 1 &&
+          list.isEmpty &&
+          OfflineSnapshotCache.instance.enabled) {
+        final cached =
+            await OfflineSnapshotCache.instance.loadHomeRooms(site.id);
+        if (_closed) return;
+        if (cached.isNotEmpty) {
+          list.value = cached;
+        }
+      }
+      if (page == 1 && list.isNotEmpty) {
+        handleError(error, showPageError: false);
+        if (isNetworkError(error)) {
+          try {
+            SmartDialog.showToast('网络不可用，当前显示缓存内容');
+          } catch (_) {}
+        }
+      } else {
+        handleError(error, showPageError: page == 1);
+      }
     } finally {
       loadding = false;
       if (!_closed) pageLoadding.value = false;

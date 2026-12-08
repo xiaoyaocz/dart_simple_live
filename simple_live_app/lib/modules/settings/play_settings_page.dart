@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -19,12 +20,13 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
     final showWindowsEnhancements =
         overridePlatform == TargetPlatform.windows ||
             (overridePlatform == null && Platform.isWindows);
-    final showMobileEnhancements =
+    final showMobileSettings =
         overridePlatform == TargetPlatform.android ||
             overridePlatform == TargetPlatform.iOS ||
             (overridePlatform == null && (Platform.isAndroid || Platform.isIOS));
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("直播间设置"),
       ),
       body: ListView(
@@ -186,12 +188,10 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                 ],
               ),
             ),
-          ],
-          if (showMobileEnhancements) ...[
             Padding(
               padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
               child: Text(
-                "画质与流畅增强",
+                "音频与音量共存",
                 style: Get.textTheme.titleSmall,
               ),
             ),
@@ -201,20 +201,82 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                 children: [
                   Obx(
                     () => SettingsSwitch(
-                      title: "画面去色带（Deband）",
-                      subtitle: "消除直播暗部压缩色块与断层；默认关闭，如遇异常请保持关闭",
-                      value: controller.mobileDeband.value,
-                      onChanged: controller.setMobileDeband,
+                      title: "防止压低其他软件音量",
+                      subtitle:
+                          "保留共享混音余量并限制峰值，避免看直播时 USB/蓝牙耳机或 FxSound 压低其他程序声音",
+                      value: controller.windowsAudioCoexistence.value,
+                      onChanged: controller.setWindowsAudioCoexistence,
+                    ),
+                  ),
+                  AppStyle.divider,
+                  Obx(
+                    () => SettingsMenu<String>(
+                      title: "Windows 音频输出模式",
+                      subtitle:
+                          "默认禁用独占模式；如特定耳机或虚拟声卡仍有异常，可切至 OpenAL（重进直播间生效）",
+                      value: controller.windowsAudioOutput.value,
+                      valueMap: const {
+                        'auto': 'WASAPI 共享（默认）',
+                        'openal': 'OpenAL 共享（耳机/FxSound 兼容）',
+                      },
+                      onChanged: controller.setWindowsAudioOutput,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (showMobileSettings) ...[
+            Padding(
+              padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
+              child: Text(
+                "移动端体验与省电",
+                style: Get.textTheme.titleSmall,
+              ),
+            ),
+            SettingsCard(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Obx(
+                    () => SettingsMenu<int>(
+                      title: "性能模式",
+                      subtitle: "按设备性能调整默认起步画质、同屏弹幕与追帧上限；手选画质仍以手动为准",
+                      value: controller.performanceMode.value,
+                      valueMap: const {
+                        0: "自动",
+                        1: "流畅",
+                        2: "均衡",
+                        3: "极致",
+                      },
+                      onChanged: controller.setPerformanceMode,
                     ),
                   ),
                   AppStyle.divider,
                   Obx(
                     () => SettingsSwitch(
-                      title: "高刷动态画面平滑（补帧）",
-                      subtitle:
-                          "mpv 时间域帧平滑（非 AI 光流）；90/120Hz 旗舰机可按需开启，可能轻微增加功耗与延迟",
-                      value: controller.mobileInterpolation.value,
-                      onChanged: controller.setMobileInterpolation,
+                      title: "后台听播暂停弹幕连接",
+                      subtitle: "应用切到后台时暂停弹幕 WebSocket，返回前台自动重连，降低后台耗电与流量",
+                      value: controller.backgroundPauseDanmaku.value,
+                      onChanged: controller.setBackgroundPauseDanmaku,
+                    ),
+                  ),
+                  AppStyle.divider,
+                  Obx(
+                    () => SettingsSwitch(
+                      title: "重力感应自动横竖屏",
+                      subtitle: "横屏握持自动进入全屏，竖屏握持自动退出；遵循系统自动旋转开关",
+                      value: controller.autoRotateFullScreen.value,
+                      onChanged: controller.setAutoRotateFullScreen,
+                    ),
+                  ),
+                  AppStyle.divider,
+                  Obx(
+                    () => SettingsSwitch(
+                      title: "弱网自动降档",
+                      subtitle: "默认关闭；弱网连续卡顿时自动下调一档清晰度，网络稳定后自动恢复",
+                      value: controller.weakNetworkAutoDowngrade.value,
+                      onChanged: controller.setWeakNetworkAutoDowngrade,
                     ),
                   ),
                 ],

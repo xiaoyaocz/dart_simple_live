@@ -190,6 +190,27 @@ class PlaybackRouteHistory {
     );
   }
 
+  /// Marks a route as slow (e.g. triggered 3s shadow switch), penalizing its
+  /// ranking in [select] without blocking it outright.
+  void slow(String site, String quality, String url, {int penaltyMs = 3000}) {
+    if (penaltyMs <= 0) return;
+    final key = _key(site, quality, url);
+    if (key == null) return;
+    _prune();
+    final old = _routes[key];
+    final penalty =
+        ((old?.stallPenalty ?? 0) + penaltyMs).clamp(0, 12000).toInt();
+    _save(
+      key,
+      _RouteSample(
+        _now(),
+        old?.milliseconds,
+        blockedUntil: old?.blockedUntil,
+        stallPenalty: penalty,
+      ),
+    );
+  }
+
   void failure(String site, String quality, String url) {
     final key = _key(site, quality, url);
     if (key == null) return;
@@ -203,6 +224,27 @@ class PlaybackRouteHistory {
         stallPenalty: _routes[key]?.stallPenalty ?? 0,
       ),
     );
+  }
+
+  /// 清除指定平台因旧网络产生的节点阻塞或卡顿惩罚（用于断网重连/切换网络时）。
+  void clearFailuresForSite(String siteId) {
+    final keys = _routes.keys.where((k) => k.$1 == siteId).toList();
+    if (keys.isEmpty) return;
+    var changed = false;
+    for (final key in keys) {
+      final sample = _routes[key];
+      if (sample != null &&
+          (sample.blockedUntil != null || sample.stallPenalty > 0)) {
+        _routes[key] = _RouteSample(
+          sample.at,
+          sample.milliseconds,
+          blockedUntil: null,
+          stallPenalty: 0,
+        );
+        changed = true;
+      }
+    }
+    if (changed) _scheduleSave();
   }
 
   /// 是否已存在经过验证且未被熔断的同协议/同文件名候选线路（存在则无需再次并发测速）。

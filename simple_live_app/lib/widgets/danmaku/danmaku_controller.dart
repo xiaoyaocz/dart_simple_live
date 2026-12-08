@@ -21,6 +21,9 @@ class DanmakuController<T> {
   final DanmakuItem<T>? Function(Offset) findSingleDanmaku;
   final double Function() getViewWidth;
   final double Function() getViewHeight;
+  final int Function()? getInFlightRasterCount;
+  final int Function()? getPendingQueueLength;
+  final int Function()? getOverBudgetFrameCount;
 
   final List<DanmakuItem<T>> scrollDanmaku;
   final List<DanmakuItem<T>> staticDanmaku;
@@ -33,6 +36,12 @@ class DanmakuController<T> {
   double get viewWidth => getViewWidth();
 
   double get viewHeight => getViewHeight();
+
+  int get inFlightRasterCount => getInFlightRasterCount?.call() ?? 0;
+
+  int get pendingQueueLength => getPendingQueueLength?.call() ?? 0;
+
+  int get overBudgetFrameCount => getOverBudgetFrameCount?.call() ?? 0;
 
   DanmakuController({
     required this.addDanmaku,
@@ -50,5 +59,8 @@ class DanmakuController<T> {
     required this.scrollDanmaku,
     required this.staticDanmaku,
     required this.specialDanmaku,
+    this.getInFlightRasterCount,
+    this.getPendingQueueLength,
+    this.getOverBudgetFrameCount,
   });
 }

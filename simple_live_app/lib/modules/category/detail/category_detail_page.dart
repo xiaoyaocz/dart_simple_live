@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 
 import 'package:get/get.dart';
@@ -12,12 +13,13 @@ class CategoryDetailPage extends GetView<CategoryDetailController> {
 
   @override
   Widget build(BuildContext context) {
-    var c = MediaQuery.of(context).size.width ~/ 200;
+    var c = MediaQuery.sizeOf(context).width ~/ 200;
     if (c < 2) {
       c = 2;
     }
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: Text(controller.subCategory.name),
       ),
       body: KeepAliveWrapper(

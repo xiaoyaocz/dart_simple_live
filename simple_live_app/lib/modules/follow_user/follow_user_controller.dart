@@ -61,7 +61,7 @@ class FollowUserController extends BasePageController<FollowUser> {
 
   @override
   Future refreshData() async {
-    await FollowService.instance.loadData();
+    await FollowService.instance.refreshManual();
     updateTagList();
     await loadData();
   }

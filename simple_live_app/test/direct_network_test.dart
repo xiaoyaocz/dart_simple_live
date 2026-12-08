@@ -4,7 +4,7 @@ import 'package:dio/dio.dart';
 // ignore: depend_on_referenced_packages
 import 'package:http/http.dart' as http_package;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:simple_live_app/services/windows_direct_network.dart';
+import 'package:simple_live_app/services/direct_network.dart';
 import 'package:simple_live_app/services/remote_sync_connection.dart';
 import 'package:simple_live_app/requests/http_client.dart' as app;
 import 'package:simple_live_core/src/common/http_client.dart' as core;
@@ -20,7 +20,7 @@ class _Proxy extends HttpOverrides {
 
 void main() {
   test(
-      'Windows startup overrides inherited routing for Dart, all Dio factories and WebSockets',
+      'Direct routing bypasses an inherited proxy for Dart, Dio and WebSockets',
       () async {
     final origin = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final trap = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -46,7 +46,7 @@ void main() {
     final clients = <Dio>[];
     final sockets = <WebSocket>[];
     try {
-      WindowsDirectNetwork.initialize();
+      DirectNetwork.initialize();
       final url = 'http://127.0.0.1:${origin.port}/';
       final direct = HttpClient();
       try {

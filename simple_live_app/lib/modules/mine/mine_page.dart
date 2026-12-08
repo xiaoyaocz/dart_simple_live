@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:simple_live_app/widgets/app_top_bar.dart';
+import 'package:simple_live_app/widgets/windows_window_chrome.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -17,7 +19,7 @@ class MinePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final content = AnnotatedRegion<SystemUiOverlayStyle>(
       value: Get.isDarkMode
           ? SystemUiOverlayStyle.light.copyWith(
               systemNavigationBarColor: Colors.transparent,
@@ -55,10 +57,9 @@ class MinePage extends StatelessWidget {
                 ));
               },
             ),
-            Divider(
+            const Divider(
               indent: 12,
               endIndent: 12,
-              color: Colors.grey.withAlpha(25),
             ),
             _buildCard(
               context,
@@ -66,9 +67,9 @@ class MinePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Remix.history_line),
                   title: const Text("观看记录"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     Get.toNamed(RoutePath.kHistory);
@@ -76,77 +77,72 @@ class MinePage extends StatelessWidget {
                 ),
               ],
             ),
-            Divider(
+            const Divider(
               indent: 12,
               endIndent: 12,
-              color: Colors.grey.withAlpha(25),
             ),
             ListTile(
               leading: const Icon(Remix.account_circle_line),
               title: const Text("账号管理"),
-              trailing: const Icon(
+              trailing: Icon(
                 Icons.chevron_right,
-                color: Colors.grey,
+                color: AppColors.secondaryText(context),
               ),
               onTap: () {
                 Get.toNamed(RoutePath.kSettingsAccount);
               },
             ),
-            Divider(
+            const Divider(
               indent: 12,
               endIndent: 12,
-              color: Colors.grey.withAlpha(25),
             ),
             ListTile(
               leading: const Icon(Icons.devices),
               title: const Text("数据同步"),
-              trailing: const Icon(
+              trailing: Icon(
                 Icons.chevron_right,
-                color: Colors.grey,
+                color: AppColors.secondaryText(context),
               ),
               onTap: () {
                 Get.toNamed(RoutePath.kSync);
               },
             ),
-            Divider(
+            const Divider(
               indent: 12,
               endIndent: 12,
-              color: Colors.grey.withAlpha(25),
             ),
             ListTile(
               leading: const Icon(Remix.link),
               title: const Text("链接解析"),
-              trailing: const Icon(
+              trailing: Icon(
                 Icons.chevron_right,
-                color: Colors.grey,
+                color: AppColors.secondaryText(context),
               ),
               onTap: () {
                 Get.toNamed(RoutePath.kTools);
               },
             ),
             if (Platform.isWindows) ...[
-              Divider(
+              const Divider(
                 indent: 12,
                 endIndent: 12,
-                color: Colors.grey.withAlpha(25),
               ),
               ListTile(
                 leading: const Icon(Icons.grid_view_outlined),
                 title: const Text("多画面同屏"),
                 subtitle: const Text("同时观看 2/4 个直播间，单击画面切换声音"),
-                trailing: const Icon(
+                trailing: Icon(
                   Icons.chevron_right,
-                  color: Colors.grey,
+                  color: AppColors.secondaryText(context),
                 ),
                 onTap: () {
                   Get.toNamed(RoutePath.kMultiView);
                 },
               ),
             ],
-            Divider(
+            const Divider(
               indent: 12,
               endIndent: 12,
-              color: Colors.grey.withAlpha(25),
             ),
             _buildCard(
               context,
@@ -154,9 +150,9 @@ class MinePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Remix.moon_line),
                   title: const Text("外观设置"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     Get.toNamed(RoutePath.kAppstyleSetting);
@@ -165,9 +161,9 @@ class MinePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Remix.home_2_line),
                   title: const Text("主页设置"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     Get.toNamed(RoutePath.kSettingsIndexed);
@@ -176,9 +172,9 @@ class MinePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Remix.play_circle_line),
                   title: const Text("直播设置"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     Get.toNamed(RoutePath.kSettingsPlay);
@@ -187,9 +183,9 @@ class MinePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Remix.text),
                   title: const Text("弹幕设置"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     Get.toNamed(RoutePath.kSettingsDanmu);
@@ -198,9 +194,9 @@ class MinePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Remix.heart_line),
                   title: const Text("关注设置"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     Get.toNamed(RoutePath.kSettingsFollow);
@@ -209,9 +205,9 @@ class MinePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Remix.timer_2_line),
                   title: const Text("定时关闭"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     Get.toNamed(RoutePath.kSettingsAutoExit);
@@ -220,9 +216,9 @@ class MinePage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Remix.apps_line),
                   title: const Text("其他设置"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     Get.toNamed(RoutePath.kSettingsOther);
@@ -232,9 +228,9 @@ class MinePage extends StatelessWidget {
                   ListTile(
                     leading: const Icon(Remix.apps_line),
                     title: const Text("测试"),
-                    trailing: const Icon(
+                    trailing: Icon(
                       Icons.chevron_right,
-                      color: Colors.grey,
+                      color: AppColors.secondaryText(context),
                     ),
                     onTap: () async {
                       SignalRService signalRService = SignalRService();
@@ -246,29 +242,28 @@ class MinePage extends StatelessWidget {
                   ),
               ],
             ),
-            Divider(
+            const Divider(
               indent: 12,
               endIndent: 12,
-              color: Colors.grey.withAlpha(25),
             ),
             _buildCard(
               context,
               children: [
-                const ListTile(
-                  leading: Icon(Remix.error_warning_line),
-                  title: Text("免责声明"),
+                ListTile(
+                  leading: const Icon(Remix.error_warning_line),
+                  title: const Text("免责声明"),
                   trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: Utils.showStatement,
                 ),
                 ListTile(
                   leading: const Icon(Remix.github_line),
                   title: const Text("开源主页"),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.chevron_right,
-                    color: Colors.grey,
+                    color: AppColors.secondaryText(context),
                   ),
                   onTap: () {
                     launchUrlString(
@@ -282,6 +277,11 @@ class MinePage extends StatelessWidget {
           ],
         ),
       ),
+    );
+    if (!WindowsWindowChrome.enabledOf(context)) return content;
+    return Scaffold(
+      appBar: appTopBar(context, title: const Text('我的')),
+      body: content,
     );
   }
 

@@ -13,6 +13,7 @@ import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/fullscreen_follow_panel.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controls.dart';
 import 'package:simple_live_app/services/follow_service.dart';
+import 'package:simple_live_app/widgets/follow_user_item.dart';
 
 class _Settings extends AppSettingsController {
   @override
@@ -106,6 +107,8 @@ Future<_Room> _pumpOpenDrawer(
   WidgetTester tester, {
   double dpr = 1.5,
   Size size = const Size(1920, 1080),
+  int usersCount = 9,
+  int categoryCount = 1,
 }) async {
   tester.view.devicePixelRatio = dpr;
   tester.view.physicalSize = size;
@@ -117,8 +120,9 @@ Future<_Room> _pumpOpenDrawer(
   final follows = Get.put<FollowService>(_Follows());
   final startTime = DateTime(2026, 12, 2, 9).millisecondsSinceEpoch ~/ 1000;
   final users = [
-    for (var i = 0; i < 9; i++)
-      _liveUser('lol$i', startTime: '$startTime'),
+    for (var i = 0; i < usersCount; i++)
+      _liveUser('lol$i', startTime: '$startTime')
+        ..categoryName = '分类 ${i % categoryCount}',
   ];
   follows.followList.assignAll(users);
   follows.liveList.assignAll(users);
@@ -143,6 +147,146 @@ Future<_Room> _pumpOpenDrawer(
 
 void main() {
   tearDown(Get.reset);
+
+  testWidgets('大量分类时只挂载视口附近的主播卡片', (tester) async {
+    final room = await _pumpOpenDrawer(
+      tester,
+      dpr: 1.25,
+      size: const Size(2560, 1600),
+      usersCount: 1600,
+      categoryCount: 160,
+    );
+    final previous = debugOnRebuildDirtyWidget;
+    var builtCards = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is FollowUserItem) builtCards++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    final clock = Stopwatch()..start();
+    room.openFollowDrawer();
+    await tester.pump();
+    final coldStartMs = clock.elapsedMicroseconds / 1000;
+    final coldStartBuilds = builtCards;
+    await tester.pumpAndSettle();
+    final cards = find.byType(FollowUserItem).evaluate().length;
+    debugPrint('Drawer first pump: ${coldStartMs}ms, '
+        'card builds: $coldStartBuilds, mounted cards after opening: $cards');
+    expect(cards, inInclusiveRange(1, 70));
+    expect(coldStartBuilds, inInclusiveRange(1, 70));
+  });
+
+  testWidgets('大量分类时分类栏仅挂载视口附近的标签胶囊', (tester) async {
+    final room = await _pumpOpenDrawer(
+      tester,
+      dpr: 1.25,
+      size: const Size(2560, 1600),
+      usersCount: 1600,
+      categoryCount: 160,
+    );
+    room.openFollowDrawer();
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    final chipTexts = find.descendant(
+      of: find.byKey(const ValueKey('fs-category-filter-bar')),
+      matching: find.byType(Text),
+    );
+    expect(chipTexts.evaluate().length, inInclusiveRange(2, 40));
+  });
+
+  testWidgets('打开与收回中途打断反向滑行无位置跳变且逐帧对齐设备像素', (tester) async {
+    final room = await _pumpOpenDrawer(tester, dpr: 1.5);
+
+    room.openFollowDrawer();
+    await tester.pump();
+
+    var previous = double.infinity;
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final offset = _panelSlideOffset(tester).abs();
+      final devicePixels = offset * 1.5;
+      expect(
+        (devicePixels - devicePixels.roundToDouble()).abs(),
+        lessThan(1e-6),
+      );
+      expect(offset, lessThanOrEqualTo(previous));
+      previous = offset;
+    }
+    expect(previous, greaterThan(0));
+
+    room.closeFollowDrawer();
+    await tester.pump();
+    final reverseStart = _panelSlideOffset(tester).abs();
+    expect((reverseStart - previous).abs(), lessThan(1.0));
+
+    var closePrev = reverseStart;
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final offset = _panelSlideOffset(tester).abs();
+      final devicePixels = offset * 1.5;
+      expect(
+        (devicePixels - devicePixels.roundToDouble()).abs(),
+        lessThan(1e-6),
+      );
+      expect(offset, greaterThanOrEqualTo(closePrev));
+      closePrev = offset;
+    }
+
+    room.openFollowDrawer();
+    await tester.pump();
+    final reopenStart = _panelSlideOffset(tester).abs();
+    expect((reopenStart - closePrev).abs(), lessThan(1.0));
+
+    await tester.pumpAndSettle();
+    expect(_panelSlideOffset(tester).abs(), 0);
+    expect(find.byType(FullscreenFollowPanel), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('滑行过渡期间屏蔽数据源重建，动画落位后立即补刷最新状态', (tester) async {
+    final room = await _pumpOpenDrawer(
+      tester,
+      dpr: 1.25,
+      size: const Size(2560, 1600),
+      usersCount: 120,
+      categoryCount: 4,
+    );
+    final follows = Get.find<FollowService>();
+
+    room.openFollowDrawer();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+
+    final scrollDuringSlide =
+        tester.widget<CustomScrollView>(find.byType(CustomScrollView));
+
+    final previous = debugOnRebuildDirtyWidget;
+    var midSlideBodyRebuilds = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is CustomScrollView) midSlideBodyRebuilds++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+
+    final extraUser = _liveUser('new_live_star')
+      ..categoryName = '分类 0'
+      ..heat = 999999;
+    follows.followList.insert(0, extraUser);
+    follows.liveList.insert(0, extraUser);
+
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(midSlideBodyRebuilds, 0);
+    expect(
+      identical(
+        tester.widget<CustomScrollView>(find.byType(CustomScrollView)),
+        scrollDuringSlide,
+      ),
+      isTrue,
+    );
+    expect(find.widgetWithText(FollowUserItem, 'new_live_star'), findsNothing);
+
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(FollowUserItem, 'new_live_star'), findsOneWidget);
+  });
 
   group('fullscreenFollowSlideOffset', () {
     test('起止位移精确：起点等于整段行程，终点归零', () {
@@ -251,5 +395,31 @@ void main() {
       expect(rect.left, first.left);
       expect(rect.top, first.top);
     }
+  });
+
+  testWidgets('打开后全屏关注抽屉内部不使用 LinearGradient 以避免桌面端滑行卡顿',
+      (tester) async {
+    final room = await _pumpOpenDrawer(tester);
+
+    room.openFollowDrawer();
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    final overlay = find.byType(FullscreenFollowDrawerOverlay);
+    final hasLinearGradient = find
+        .descendant(
+          of: overlay,
+          matching: find.byWidgetPredicate((widget) {
+            if (widget is DecoratedBox) {
+              final decoration = widget.decoration;
+              return decoration is BoxDecoration &&
+                  decoration.gradient is LinearGradient;
+            }
+            return false;
+          }),
+        )
+        .evaluate()
+        .isNotEmpty;
+    expect(hasLinearGradient, isFalse);
   });
 }

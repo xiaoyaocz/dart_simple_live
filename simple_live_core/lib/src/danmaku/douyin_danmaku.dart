@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:protobuf/protobuf.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/web_socket_util.dart';
-import 'package:simple_live_core/src/scripts/douyin_sign.dart';
 
 import 'proto/douyin.pb.dart';
 
@@ -32,11 +31,42 @@ class DouyinDanmakuArgs {
 }
 
 class DouyinDanmaku implements LiveDanmaku {
+  DouyinDanmaku({
+    Future<String> Function(String roomId, String userId)? signProvider,
+    WebScoketUtils Function({
+      required String url,
+      String? backupUrl,
+      Map<String, dynamic>? headers,
+      required int heartBeatTime,
+      Function(dynamic)? onMessage,
+      Function()? onReady,
+      Function()? onHeartBeat,
+      Function()? onReconnect,
+      Function(String msg)? onClose,
+    })? socketBuilder,
+  })  : _signProvider = signProvider ?? DouyinSign.getSignatureAsync,
+        _socketBuilder = socketBuilder;
+
+  final Future<String> Function(String roomId, String userId) _signProvider;
+  final WebScoketUtils Function({
+    required String url,
+    String? backupUrl,
+    Map<String, dynamic>? headers,
+    required int heartBeatTime,
+    Function(dynamic)? onMessage,
+    Function()? onReady,
+    Function()? onHeartBeat,
+    Function()? onReconnect,
+    Function(String msg)? onClose,
+  })? _socketBuilder;
+
   @override
   int heartbeatTime = 10 * 1000;
 
   @override
   Function(LiveMessage msg)? onMessage;
+  @override
+  Function(List<LiveMessage> msgs)? onMessageBatch;
   @override
   Function(String msg)? onClose;
   @override
@@ -44,9 +74,13 @@ class DouyinDanmaku implements LiveDanmaku {
   String serverUrl = "wss://webcast3-ws-web-lq.douyin.com/webcast/im/push/v2/";
   late DouyinDanmakuArgs danmakuArgs;
   WebScoketUtils? webScoketUtils;
+  bool _stopped = false;
+  int _startGeneration = 0;
 
   @override
   Future start(dynamic args) async {
+    _stopped = false;
+    final generation = ++_startGeneration;
     danmakuArgs = args as DouyinDanmakuArgs;
     var ts = DateTime.now().millisecondsSinceEpoch;
     var uri = Uri.parse(serverUrl).replace(
@@ -57,8 +91,6 @@ class DouyinDanmaku implements LiveDanmaku {
         "webcast_sdk_version": "1.3.0",
         "update_version_code": "1.3.0",
         "compress": "gzip",
-        // "internal_ext":
-        //     "internal_src:dim|wss_push_room_id:${danmakuArgs.roomId}|wss_push_did:${danmakuArgs.userId}|dim_log_id:20230626152702E8F63662383A350588E1|fetch_time:1687764422114|seq:1|wss_info:0-1687764422114-0-0|wrds_kvs:WebcastRoomRankMessage-1687764036509597990_InputPanelComponentSyncData-1687736682345173033_WebcastRoomStatsMessage-1687764414427812578",
         "cursor": "h-1_t-${ts}_r-1_d-1_u-1",
         "host": "https://live.douyin.com",
         "aid": "6383",
@@ -86,40 +118,64 @@ class DouyinDanmaku implements LiveDanmaku {
         "identity": "audience",
         "room_id": danmakuArgs.roomId,
         "heartbeatDuration": "0",
-        //"signature": "00000000"
       },
     );
 
-    var sign = DouyinSign.getSignature(danmakuArgs.roomId, danmakuArgs.userId);
+    var sign = await _signProvider(
+      danmakuArgs.roomId,
+      danmakuArgs.userId,
+    );
+    if (_stopped || generation != _startGeneration) return;
 
     var url = "$uri&signature=$sign";
     var backupUrl = url.replaceAll("webcast3-ws-web-lq", "webcast5-ws-web-lf");
-    webScoketUtils = WebScoketUtils(
-      url: url,
-      backupUrl: backupUrl,
-      headers: {
-        "User-Agnet": DouyinSite.kDefaultUserAgent,
-        "Cookie": danmakuArgs.cookie,
-        "Origin": "https://live.douyin.com",
-      },
-      heartBeatTime: heartbeatTime,
-      onMessage: (e) {
-        decodeMessage(e);
-      },
-      onReady: () {
-        onReady?.call();
-        joinRoom(args);
-      },
-      onHeartBeat: () {
-        heartbeat();
-      },
-      onReconnect: () {
-        onClose?.call("与服务器断开连接，正在尝试重连");
-      },
-      onClose: (e) {
-        onClose?.call("服务器连接失败$e");
-      },
-    );
+    final headers = <String, dynamic>{
+      "User-Agent": DouyinSite.kDefaultUserAgent,
+      "Cookie": danmakuArgs.cookie,
+      "Origin": "https://live.douyin.com",
+    };
+    final socketBuilder = _socketBuilder;
+    webScoketUtils = socketBuilder != null
+        ? socketBuilder(
+            url: url,
+            backupUrl: backupUrl,
+            headers: headers,
+            heartBeatTime: heartbeatTime,
+            onMessage: decodeMessage,
+            onReady: () {
+              onReady?.call();
+              joinRoom(args);
+            },
+            onHeartBeat: heartbeat,
+            onReconnect: () {
+              onClose?.call("与服务器断开连接，正在尝试重连");
+            },
+            onClose: (e) {
+              onClose?.call("服务器连接失败$e");
+            },
+          )
+        : WebScoketUtils(
+            url: url,
+            backupUrl: backupUrl,
+            headers: headers,
+            heartBeatTime: heartbeatTime,
+            onMessage: (e) {
+              decodeMessage(e);
+            },
+            onReady: () {
+              onReady?.call();
+              joinRoom(args);
+            },
+            onHeartBeat: () {
+              heartbeat();
+            },
+            onReconnect: () {
+              onClose?.call("与服务器断开连接，正在尝试重连");
+            },
+            onClose: (e) {
+              onClose?.call("服务器连接失败$e");
+            },
+          );
     webScoketUtils?.connect();
   }
 
@@ -148,59 +204,75 @@ class DouyinDanmaku implements LiveDanmaku {
     if (payloadPackage.needAck) {
       sendAck(frame.logId, payloadPackage.internalExt);
     }
+    final batch = <LiveMessage>[];
     for (var msg in payloadPackage.messagesList) {
       try {
         if (msg.method == 'WebcastChatMessage') {
-          unPackWebcastChatMessage(msg.payload);
+          batch.add(_buildChatMessage(msg.payload));
         } else if (msg.method == 'WebcastEmojiChatMessage') {
           final emoji = EmoticonParser.douyinEmoji(msg.payload);
-          if (emoji != null) onMessage?.call(emoji);
+          if (emoji != null) batch.add(emoji);
         } else if (msg.method == 'WebcastRoomUserSeqMessage') {
-          unPackWebcastRoomUserSeqMessage(msg.payload);
+          batch.add(_buildRoomUserSeqMessage(msg.payload));
         }
       } on InvalidProtocolBufferException {
         CoreLog.w('忽略损坏的抖音单条弹幕消息');
       }
     }
+    if (batch.isEmpty) return;
+    final batchHandler = onMessageBatch;
+    if (batchHandler != null) {
+      batchHandler(batch);
+      return;
+    }
+    final singleHandler = onMessage;
+    if (singleHandler != null) {
+      for (final item in batch) {
+        singleHandler(item);
+      }
+    }
+  }
+
+  LiveMessage _buildChatMessage(List<int> payload) {
+    var chatMessage = ChatMessage.fromBuffer(payload);
+    return LiveMessage(
+      type: LiveMessageType.chat,
+      color: LiveMessageColor.white,
+      message: chatMessage.content,
+      parts: EmoticonParser.douyin(chatMessage),
+      userName: chatMessage.user.nickName,
+      userId: chatMessage.user.idStr.isNotEmpty
+          ? chatMessage.user.idStr
+          : chatMessage.user.id.toString(),
+    );
+  }
+
+  LiveMessage _buildRoomUserSeqMessage(List<int> payload) {
+    var roomUserSeqMessage = RoomUserSeqMessage.fromBuffer(payload);
+    return LiveMessage(
+      type: LiveMessageType.online,
+      data: roomUserSeqMessage.totalUser.toInt(),
+      color: LiveMessageColor.white,
+      message: "",
+      userName: "",
+    );
   }
 
   void unPackWebcastChatMessage(List<int> payload) {
-    var chatMessage = ChatMessage.fromBuffer(payload);
-    onMessage?.call(
-      LiveMessage(
-        type: LiveMessageType.chat,
-        color: LiveMessageColor.white,
-        //暂不知道具体怎么转换颜色
-        // color: chatMessage.common.fullScreenTextColor.
-        //     ? LiveMessageColor.white
-        //     : LiveMessageColor.numberToColor(color),
-        message: chatMessage.content,
-        parts: EmoticonParser.douyin(chatMessage),
-        userName: chatMessage.user.nickName,
-          userId: chatMessage.user.idStr.isNotEmpty ? chatMessage.user.idStr : chatMessage.user.id.toString(),
-      ),
-    );
+    onMessage?.call(_buildChatMessage(payload));
   }
 
   void unPackWebcastRoomUserSeqMessage(List<int> payload) {
-    var roomUserSeqMessage = RoomUserSeqMessage.fromBuffer(payload);
-
-    onMessage?.call(
-      LiveMessage(
-        type: LiveMessageType.online,
-        data: roomUserSeqMessage.totalUser.toInt(),
-        color: LiveMessageColor.white,
-        message: "",
-        userName: "",
-      ),
-    );
+    onMessage?.call(_buildRoomUserSeqMessage(payload));
   }
 
   void sendAck(var logId, String internalExt) {
     var obj = PushFrame();
     obj.payloadType = 'ack';
     obj.logId = logId;
-    obj.payloadType = internalExt;
+    if (internalExt.isNotEmpty) {
+      obj.payload = utf8.encode(internalExt);
+    }
     webScoketUtils?.sendMessage(obj.writeToBuffer());
   }
 
@@ -212,8 +284,13 @@ class DouyinDanmaku implements LiveDanmaku {
 
   @override
   Future stop() async {
+    _stopped = true;
+    _startGeneration++;
     onMessage = null;
+    onMessageBatch = null;
     onClose = null;
+    onReady = null;
     webScoketUtils?.close();
+    webScoketUtils = null;
   }
 }

@@ -35,7 +35,8 @@ class SettingsAction extends StatelessWidget {
           ? null
           : Text(
               subtitle!,
-              style: Get.textTheme.bodySmall!.copyWith(color: Colors.grey),
+              style: Get.textTheme.bodySmall!
+                  .copyWith(color: AppColors.secondaryText(context)),
             ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -46,12 +47,12 @@ class SettingsAction extends StatelessWidget {
               style: Theme.of(context)
                   .textTheme
                   .bodyMedium!
-                  .copyWith(color: Colors.grey),
+                  .copyWith(color: AppColors.secondaryText(context)),
             ),
           AppStyle.hGap4,
-          const Icon(
+          Icon(
             Icons.chevron_right,
-            color: Colors.grey,
+            color: AppColors.secondaryText(context),
           ),
         ],
       ),

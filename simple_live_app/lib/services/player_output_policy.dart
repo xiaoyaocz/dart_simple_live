@@ -32,8 +32,7 @@ class PlayerOutputPolicy {
           'aaudio': 'aaudio',
         },
         if (platform == 'windows') ...{
-          'directsound': 'directsound',
-          'winmm': 'winmm',
+          'openal': 'openal',
         },
         if (platform == 'linux') 'alsa': 'alsa',
       };

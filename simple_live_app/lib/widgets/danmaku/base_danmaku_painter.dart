@@ -36,7 +36,11 @@ abstract base class BaseDanmakuPainter extends CustomPainter {
     double dy,
     double devicePixelRatio,
   ) {
-    final img = item.image!;
+    final img = item.image;
+    if (img == null) {
+      // Async rasterization still in flight: skip this frame without fallback.
+      return;
+    }
     if (devicePixelRatio == 1.0) {
       canvas.drawImage(img, Offset(dx, dy), _paint);
     } else {

@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -13,7 +14,8 @@ class AppstyleSettingPage extends GetView<AppSettingsController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("外观设置"),
       ),
       body: ListView(
@@ -98,8 +100,8 @@ class AppstyleSettingPage extends GetView<AppSettingsController> {
                         spacing: 8,
                         runSpacing: 8,
                         children: <Color>[
+                          AppColors.lightAccent,
                           const Color(0xffEF5350),
-                          const Color(0xff3498db),
                           const Color(0xffF06292),
                           const Color(0xff9575CD),
                           const Color(0xff26C6DA),
@@ -120,7 +122,9 @@ class AppstyleSettingPage extends GetView<AppSettingsController> {
                                     color: e,
                                     borderRadius: AppStyle.radius4,
                                     border: Border.all(
-                                      color: Colors.grey.withAlpha(50),
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .outlineVariant,
                                       width: 1,
                                     ),
                                   ),

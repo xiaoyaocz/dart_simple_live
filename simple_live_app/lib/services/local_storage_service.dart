@@ -187,8 +187,20 @@ class LocalStorageService extends GetxService {
   /// WebDAV 自动同步开关
   static const String kWebDAVAutoSync = "WebDAVAutoSync";
 
+  /// WebDAV 仅在 Wi-Fi 下自动同步
+  static const String kWebDAVWifiOnly = "WebDAVWifiOnly";
+
+  /// WebDAV 离线待补传标记
+  static const String kWebDAVPendingUpload = "WebDAVPendingUpload";
+
   /// 后台切换纯音频听播
   static const String kBackgroundAudioOnly = "BackgroundAudioOnly";
+
+  /// 后台听播时暂停弹幕连接以省电
+  static const String kBackgroundPauseDanmaku = "BackgroundPauseDanmaku";
+
+  /// 移动端重力感应自动横竖屏全屏
+  static const String kAutoRotateFullScreen = "AutoRotateFullScreen";
 
   /// 弹幕屏蔽用户列表
   static const String kDanmuShieldUsers = "DanmuShieldUsers";
@@ -205,8 +217,11 @@ class LocalStorageService extends GetxService {
   /// 直播累积延迟自动微倍速追帧
   static const String kLiveCatchupEnable = "LiveCatchupEnable";
 
-  /// 频繁卡顿/丢帧自动降清晰度
+  /// 频繁卡顿/丢帧自动降清晰度（历史遗留键，自动策略忽略）
   static const String kAutoDowngradeQuality = "AutoDowngradeQuality";
+
+  /// 移动端弱网自动降档（默认关闭，显式开关控制）
+  static const String kWeakNetworkAutoDowngrade = "WeakNetworkAutoDowngrade";
 
   /// 开播/切清晰度前 CDN 线路测速优选
   static const String kStreamRouteProbeEnable = "StreamRouteProbeEnable";
@@ -217,11 +232,14 @@ class LocalStorageService extends GetxService {
   /// Windows AI 超分着色器开关（FSRCNNX）
   static const String kWindowsSuperResolution = "WindowsSuperResolution";
 
-  /// 手机端画面去色带（Deband）开关
-  static const String kMobileDeband = "MobileDeband";
+  /// Windows 防止压低其他软件音量（共享混音余量 + 瞬时峰值限制）
+  static const String kWindowsAudioCoexistence = "WindowsAudioCoexistence";
 
-  /// 手机端高刷动态画面平滑（补帧）开关
-  static const String kMobileInterpolation = "MobileInterpolation";
+  /// Windows 音频输出模式：auto（WASAPI 共享）或 openal（OpenAL 共享兼容）
+  static const String kWindowsAudioOutput = "WindowsAudioOutput";
+
+  /// 移动端性能模式：0=自动（设备分级）、1=流畅、2=均衡、3=极致
+  static const String kPerformanceMode = "PerformanceMode";
 
   late Box settingsBox;
   late Box<String> shieldBox;

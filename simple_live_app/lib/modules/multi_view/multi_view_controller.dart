@@ -13,12 +13,13 @@ import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/modules/live_room/player/mobile_video_quality.dart';
 import 'package:simple_live_app/modules/live_room/player/player_controls.dart';
+import 'package:simple_live_app/modules/live_room/player/player_profile.dart';
 import 'package:simple_live_app/modules/live_room/player/windows_video_quality.dart';
 import 'package:simple_live_app/modules/multi_view/multi_view_slot.dart';
 import 'package:simple_live_app/routes/app_navigation.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_core/simple_live_core.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:simple_live_app/services/desktop_window_mode.dart';
 
 class MultiViewTileRuntime {
   MultiViewTileRuntime(this.index);
@@ -38,6 +39,10 @@ class MultiViewTileRuntime {
   VideoController? videoController;
   int generation = 0;
   bool configured = false;
+  StreamSubscription<String>? errorSub;
+  StreamSubscription<bool>? completedSub;
+  Timer? retryTimer;
+  int retryCount = 0;
 
   @visibleForTesting
   bool get isWindowsPlayback => Platform.isWindows;
@@ -88,10 +93,20 @@ class MultiViewTileRuntime {
     try {
       final platform = target.platform;
       if (platform is NativePlayer) {
+        final settings = AppSettingsController.instance;
         if (isWindowsPlayback) {
           await platform.setProperty('http-proxy', '');
           await WindowsVideoQuality.applyBaseProperties(platform);
+          await WindowsVideoQuality.applyAudioCoexistence(
+            platform,
+            enabled: settings.windowsAudioCoexistence.value,
+          );
+          if (!settings.customPlayerOutput.value &&
+              settings.windowsAudioOutput.value == 'openal') {
+            await platform.setProperty('ao', 'openal');
+          }
         } else if (isMobilePlayback) {
+          if (isAndroidPlayback) await platform.setProperty('http-proxy', '');
           await MobileVideoQuality.applyBaseProperties(
             platform,
             isAndroid: isAndroidPlayback,
@@ -99,28 +114,49 @@ class MultiViewTileRuntime {
         } else {
           await platform.setProperty('audio-resample-cutoff', '0.96');
         }
+        if (settings.customPlayerOutput.value) {
+          await platform.setProperty(
+            'ao',
+            settings.outputPolicy.audioOutput(settings.audioOutputDriver.value),
+          );
+        }
         await platform.setProperty('interpolation', 'no');
         await platform.setProperty('video-sync', 'audio');
         await platform.setProperty('audio-pitch-correction', 'yes');
-        await platform.setProperty('cache-on-disk', 'no');
-        await platform.setProperty('cache-secs', isWindowsPlayback ? '20' : '15');
-        await platform.setProperty(
-            'demuxer-max-back-bytes', isWindowsPlayback ? '8388608' : '4194304');
-        await platform.setProperty('cache-pause', 'yes');
-        await platform.setProperty('cache-pause-wait', '0.5');
-        await platform.setProperty('network-timeout', '10');
-        await platform.setProperty(
-          'stream-lavf-o',
-          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=2',
+        final profile = PlayerProfile(
+          platform: PlayerPlatformKind.fromFlags(
+            isWindows: isWindowsPlayback,
+            isAndroid: isAndroidPlayback,
+            isIos: isIosPlayback,
+          ),
+          bufferMode: settings.playerBufferMode.value,
+          phase: PlayerBufferPhase.startup,
+          isMultiView: true,
+          bufferSizeMb: (settings.playerBufferSize.value.clamp(16, 256) ~/ 2)
+              .clamp(16, 128),
         );
+        for (final entry in profile.toMpvProperties().entries) {
+          await platform.setProperty(entry.key, entry.value);
+        }
       }
     } catch (e) {
       Log.d('多画面播放器配置失败：$e');
     }
   }
 
+  void cancelRecoverySubscriptions() {
+    retryTimer?.cancel();
+    retryTimer = null;
+    retryCount = 0;
+    unawaited(errorSub?.cancel());
+    errorSub = null;
+    unawaited(completedSub?.cancel());
+    completedSub = null;
+  }
+
   Future<void> clearAndDispose() async {
     generation++;
+    cancelRecoverySubscriptions();
     room.value = null;
     detail.value = null;
     qualities.clear();
@@ -156,6 +192,7 @@ class MultiViewController extends GetxController {
   final RxBool fullScreen = false.obs;
   final RxString volumeHintText = ''.obs;
   Timer? _volumeHintTimer;
+  Worker? _audioCoexistenceWorker;
   bool _togglingFullScreen = false;
   bool _openingSingleRoom = false;
   bool _closed = false;
@@ -166,6 +203,23 @@ class MultiViewController extends GetxController {
     if (Get.isRegistered<FollowService>() &&
         FollowService.instance.followList.isEmpty) {
       unawaited(FollowService.instance.loadData());
+    }
+    if (Platform.isWindows) {
+      _audioCoexistenceWorker = ever<bool>(
+        AppSettingsController.instance.windowsAudioCoexistence,
+        (enabled) {
+          if (_closed) return;
+          for (final tile in tiles) {
+            final platform = tile.player?.platform;
+            if (platform is NativePlayer) {
+              unawaited(WindowsVideoQuality.applyAudioCoexistence(
+                platform,
+                enabled: enabled,
+              ));
+            }
+          }
+        },
+      );
     }
   }
 
@@ -275,6 +329,9 @@ class MultiViewController extends GetxController {
     if (site == null) return;
 
     final gen = ++tile.generation;
+    tile.retryCount = 0;
+    tile.retryTimer?.cancel();
+    tile.retryTimer = null;
     tile.loading.value = true;
     tile.errorMsg.value = '';
     try {
@@ -349,11 +406,10 @@ class MultiViewController extends GetxController {
     if (!Platform.isWindows || _togglingFullScreen) return;
     _togglingFullScreen = true;
     try {
-      final current = await windowManager.isFullScreen();
+      final current = await DesktopWindowMode.isFullScreen();
       final next = !current;
       fullScreen.value = next;
-      await windowManager.setFullScreen(next);
-      fullScreen.value = await windowManager.isFullScreen();
+      await DesktopWindowMode.setFullScreen(next);
     } finally {
       _togglingFullScreen = false;
     }
@@ -364,16 +420,17 @@ class MultiViewController extends GetxController {
     _togglingFullScreen = true;
     try {
       fullScreen.value = false;
-      if (await windowManager.isFullScreen()) {
-        await windowManager.setFullScreen(false);
-      }
-      fullScreen.value = await windowManager.isFullScreen();
+      await DesktopWindowMode.setFullScreen(false);
     } finally {
       _togglingFullScreen = false;
     }
   }
 
-  Future<void> _loadTile(int index, MultiViewRoomRef ref) async {
+  Future<void> _loadTile(
+    int index,
+    MultiViewRoomRef ref, {
+    bool resetRetryCount = true,
+  }) async {
     final tile = tiles[index];
     final site = Sites.allSites[ref.siteId];
     if (site == null) {
@@ -382,14 +439,19 @@ class MultiViewController extends GetxController {
     }
 
     final gen = ++tile.generation;
+    if (resetRetryCount) {
+      tile.retryCount = 0;
+    }
+    tile.retryTimer?.cancel();
+    tile.retryTimer = null;
     tile.loading.value = true;
     tile.offline.value = false;
     tile.errorMsg.value = '';
     try {
-      await tile.ensurePlayer();
-      if (_closed || gen != tile.generation) return;
-
-      final roomDetail = await site.liveSite.getRoomDetail(roomId: ref.roomId);
+      final (roomDetail, _) = await (
+        site.liveSite.getRoomDetail(roomId: ref.roomId),
+        tile.ensurePlayer(),
+      ).wait;
       if (_closed || gen != tile.generation) return;
       tile.detail.value = roomDetail;
       if (!roomDetail.status && !roomDetail.isRecord) {
@@ -442,6 +504,53 @@ class MultiViewController extends GetxController {
     }
   }
 
+  void _bindTileRecovery(
+    MultiViewTileRuntime tile,
+    Player player,
+    int gen,
+  ) {
+    unawaited(tile.errorSub?.cancel());
+    unawaited(tile.completedSub?.cancel());
+    tile.retryTimer?.cancel();
+    tile.retryTimer = null;
+    tile.errorSub = player.stream.error.listen((_) {
+      _scheduleTileRecovery(tile, gen);
+    });
+    tile.completedSub = player.stream.completed.listen((completed) {
+      if (completed) {
+        _scheduleTileRecovery(tile, gen);
+      }
+    });
+  }
+
+  void _scheduleTileRecovery(MultiViewTileRuntime tile, int gen) {
+    if (_closed ||
+        gen != tile.generation ||
+        tile.player == null ||
+        tile.offline.value ||
+        tile.loading.value) {
+      return;
+    }
+    if (tile.retryTimer?.isActive ?? false) return;
+    final ref = layoutState.slotAt(tile.index);
+    if (ref == null) return;
+    if (tile.retryCount >= 2) {
+      tile.errorMsg.value = '播放中断，请点击刷新重试';
+      return;
+    }
+    tile.retryCount++;
+    tile.retryTimer = Timer(const Duration(seconds: 2), () {
+      tile.retryTimer = null;
+      if (_closed ||
+          gen != tile.generation ||
+          tile.player == null ||
+          tile.offline.value) {
+        return;
+      }
+      unawaited(_loadTile(tile.index, ref, resetRetryCount: false));
+    });
+  }
+
   Future<void> _openStream(
     MultiViewTileRuntime tile,
     String rawUrl,
@@ -454,6 +563,16 @@ class MultiViewController extends GetxController {
     if (AppSettingsController.instance.playerForceHttps.value) {
       url = url.replaceAll('http://', 'https://');
     }
+    final platform = player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty(
+          'demuxer-lavf-o',
+          PlayerProfile.hlsDemuxerLavfO(isHls: PlayerProfile.isHlsUrl(url)),
+        );
+      } catch (_) {}
+    }
+    _bindTileRecovery(tile, player, gen);
     await player.open(Media(url, httpHeaders: headers));
     if (_closed || gen != tile.generation) return;
     await _syncAudioVolumes();
@@ -475,6 +594,12 @@ class MultiViewController extends GetxController {
       final target = layoutState.volumeForSlot(i, masterVolume: master);
       try {
         await p.setVolume(target);
+        if (p.platform is NativePlayer) {
+          await (p.platform as NativePlayer).setProperty(
+            'mute',
+            target <= 0 ? 'yes' : 'no',
+          );
+        }
       } catch (e) {
         Log.d('设置多画面音量失败：$e');
       }
@@ -485,8 +610,10 @@ class MultiViewController extends GetxController {
   void onClose() {
     _closed = true;
     _volumeHintTimer?.cancel();
+    _audioCoexistenceWorker?.dispose();
+    _audioCoexistenceWorker = null;
     if (Platform.isWindows && fullScreen.value) {
-      unawaited(windowManager.setFullScreen(false));
+      unawaited(DesktopWindowMode.setFullScreen(false));
     }
     for (final tile in tiles) {
       unawaited(tile.clearAndDispose());

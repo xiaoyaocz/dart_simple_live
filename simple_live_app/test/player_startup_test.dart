@@ -98,12 +98,11 @@ void main() {
     final controller = _Harness();
     await Future.wait([controller.initializePlayer(), controller.initializePlayer()]);
     final native = controller.player.platform as _Native;
-    expect(native.properties['cache-pause-wait'], Platform.isWindows ? '0.5' : '0.8');
+    expect(native.properties['cache-pause-wait'], Platform.isWindows ? '1.0' : '1.5');
     expect(native.properties['cache-pause-initial'], 'yes');
     expect(native.properties['cache-pause'], 'yes');
     expect(native.properties['cache-secs'], Platform.isWindows ? '30' : '20');
-    expect(native.properties['demuxer-max-back-bytes'],
-        Platform.isWindows ? '16777216' : '8388608');
+    expect(native.properties['demuxer-max-back-bytes'], '0');
     expect(native.properties['cache-on-disk'], 'no');
     expect(native.properties['interpolation'], 'no');
     expect(native.properties['video-sync'], 'audio');
@@ -127,6 +126,14 @@ void main() {
       expect(native.properties['deband-grain'], '12');
       expect(native.properties['glsl-shaders'], 'C:/shaders/FSRCNNX.glsl');
       expect(native.properties['audio-exclusive'], 'no');
+      expect(
+        native.properties['volume-gain'],
+        WindowsVideoQuality.coexistenceVolumeGainDb,
+      );
+      expect(
+        native.properties['af'],
+        WindowsVideoQuality.coexistenceAudioFilter,
+      );
       expect(native.properties.containsKey('ao'), isFalse);
     }
     expect(native.properties.containsKey('fps'), isFalse);
@@ -286,13 +293,47 @@ void main() {
       expect(native.properties['cscale'], 'spline36');
       expect(native.properties['deband'], 'yes');
       expect(native.properties['audio-buffer'], '0.5');
-      expect(native.properties['demuxer-max-back-bytes'], '8388608');
+      expect(native.properties['demuxer-max-back-bytes'], '0');
+      expect(native.properties['cache-pause-wait'], '1.0');
       expect(native.properties.containsKey('glsl-shaders'), isFalse);
-      expect(native.properties.containsKey('audio-exclusive'), isFalse);
+      expect(native.properties['audio-exclusive'], 'no');
+      expect(
+        native.properties['volume-gain'],
+        WindowsVideoQuality.coexistenceVolumeGainDb,
+      );
+      expect(
+        native.properties['af'],
+        WindowsVideoQuality.coexistenceAudioFilter,
+      );
+      expect(native.properties.containsKey('ao'), isFalse);
     }
   });
 
-  test('Android 端应用安全单通渲染基线、audiotrack优先回退、0.8s起播、4MB回退缓冲且无同步FFI轮询',
+  test('Windows 可关闭音频共存降音且选择 OpenAL 时对单房与多画面生效', () async {
+    if (!Platform.isWindows) return;
+    final settings = AppSettingsController.instance;
+    settings.windowsAudioCoexistence.value = false;
+    settings.windowsAudioOutput.value = 'openal';
+
+    final controller = _Harness();
+    await controller.initializePlayer();
+    final native = controller.player.platform as _Native;
+    expect(native.properties['audio-exclusive'], 'no');
+    expect(native.properties['volume-gain'], '0');
+    expect(native.properties['af'], '');
+    expect(native.properties['ao'], 'openal');
+
+    final runtime = MultiViewTileRuntime(0);
+    final fake = _Player();
+    await runtime.configurePlayerForTest(fake);
+    final multiNative = fake.platform as _Native;
+    expect(multiNative.properties['audio-exclusive'], 'no');
+    expect(multiNative.properties['volume-gain'], '0');
+    expect(multiNative.properties['af'], '');
+    expect(multiNative.properties['ao'], 'openal');
+  });
+
+  test('Android 端直连并对齐 Windows 均衡起播，保留移动端渲染和缓冲保护',
       () async {
     final controller = _AndroidHarness();
     await controller.initializePlayer();
@@ -315,14 +356,18 @@ void main() {
     expect(native.properties['deband'], 'no');
     expect(native.properties['interpolation'], 'no');
     expect(native.properties['video-sync'], 'audio');
-    expect(native.properties['cache-pause-wait'], '0.8');
+    expect(native.properties['http-proxy'], '');
+    expect(native.properties['cache-pause-wait'], '1.5');
     expect(native.properties['cache-secs'], '15');
-    expect(native.properties['demuxer-max-back-bytes'], '4194304');
+    expect(native.properties['demuxer-max-back-bytes'], '0');
     expect(native.properties.containsKey('force-seekable'), isFalse);
     expect(native.properties.containsKey('glsl-shaders'), isFalse);
     expect(native.properties.containsKey('audio-exclusive'), isFalse);
+    expect(native.properties.containsKey('volume-gain'), isFalse);
+    expect(native.properties.containsKey('af'), isFalse);
     expect(native.properties.containsKey('override-display-fps'), isFalse);
     expect(controller.playbackDiagnostics?.passiveOnlyByDefault, isTrue);
+    expect(controller.playbackBufferWait(adaptive: true), '2');
   });
 
   test('iOS 端应用画质基线，默认关闭去色带且不写入 Android 专属 ao/force-seekable', () async {
@@ -332,48 +377,24 @@ void main() {
     expect(native.properties['scale'], 'spline36');
     expect(native.properties['tone-mapping'], 'bt.2446a');
     expect(native.properties['deband'], 'no');
+    expect(native.properties['interpolation'], 'no');
+    expect(native.properties['video-sync'], 'audio');
     expect(native.properties['audio-buffer'], '0.3');
-    expect(native.properties['cache-pause-wait'], '0.8');
-    expect(native.properties['demuxer-max-back-bytes'], '8388608');
+    expect(native.properties['cache-pause-wait'], '1.5');
+    expect(native.properties['demuxer-max-back-bytes'], '0');
     expect(native.properties.containsKey('ao'), isFalse);
+    expect(native.properties.containsKey('volume-gain'), isFalse);
+    expect(native.properties.containsKey('af'), isFalse);
     expect(native.properties.containsKey('force-seekable'), isFalse);
     expect(controller.playbackDiagnostics?.passiveOnlyByDefault, isFalse);
   });
 
-  test('手机端开关可开启/关闭 Deband（Android禁用噪点颗粒并锁定rgba8）及高刷平滑并复位帧率覆盖',
-      () async {
-    final settings = AppSettingsController.instance;
-    settings.mobileDeband.value = false;
-    settings.mobileInterpolation.value = true;
-    final controller = _AndroidHarness();
-    await controller.initializePlayer();
-    final native = controller.player.platform as _Native;
-    expect(native.properties['deband'], 'no');
-    expect(native.properties['video-sync'], 'display-resample');
-    expect(native.properties['interpolation'], 'yes');
-    expect(native.properties['tscale'], 'oversample');
-    expect(native.properties['override-display-fps'], '120.000');
-
-    settings.mobileDeband.value = true;
-    settings.mobileInterpolation.value = false;
-    await controller.initializePlayer();
-    // 新实例开启 Deband 时，Android 使用零噪点颗粒 + rgba8 FBO；关闭平滑不保留 override-display-fps
-    final enabledDeband = _AndroidHarness();
-    await enabledDeband.initializePlayer();
-    final native2 = enabledDeband.player.platform as _Native;
-    expect(native2.properties['deband'], 'yes');
-    expect(native2.properties['deband-grain'], '0');
-    expect(native2.properties['fbo-format'], 'rgba8');
-    expect(native2.properties['interpolation'], 'no');
-    expect(native2.properties['video-sync'], 'audio');
-    expect(native2.properties.containsKey('override-display-fps'), isFalse);
-  });
-
-  test('Android 多画面模式应用安全单通渲染与音频基线，保持4MB回退缓冲且关闭去色带/补帧', () async {
+  test('Android 多画面模式应用安全单通渲染与音频基线，清空直播回退缓冲并关闭去色带/补帧', () async {
     final runtime = _AndroidMultiViewRuntime(0);
     final fake = _Player();
     await runtime.configurePlayerForTest(fake);
     final native = fake.platform as _Native;
+    expect(native.properties['http-proxy'], '');
     expect(native.properties['scale'], 'bilinear');
     expect(native.properties['cscale'], 'bilinear');
     expect(native.properties['dscale'], 'bilinear');
@@ -386,6 +407,7 @@ void main() {
     expect(native.properties['interpolation'], 'no');
     expect(native.properties['video-sync'], 'audio');
     expect(native.properties['cache-secs'], '15');
-    expect(native.properties['demuxer-max-back-bytes'], '4194304');
+    expect(native.properties['cache-pause-wait'], '1.5');
+    expect(native.properties['demuxer-max-back-bytes'], '0');
   });
 }

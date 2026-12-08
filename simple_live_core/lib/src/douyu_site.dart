@@ -35,6 +35,10 @@ class DouyuSite implements LiveSite {
   LiveDanmaku getDanmaku() => DouyuDanmaku();
 
   @override
+  Future<dynamic> resolveDanmakuData(LiveRoomDetail detail) async =>
+      detail.danmakuData;
+
+  @override
   Future<List<LiveCategory>> getCategores() async {
     List<LiveCategory> categories = [];
     var result = await HttpClient.instance.getJson(
@@ -253,8 +257,27 @@ class DouyuSite implements LiveSite {
   /// 取流加密串和 h5 房间信息都只依赖 roomId，进房时先和房间信息一起发出去。
   @override
   void prefetchRoom(String roomId) {
+    unawaited(DouyuSign.warmUp());
     _encPrefetch.prefetch(roomId, () => _fetchHomeH5Enc(roomId));
     _h5Prefetch.prefetch(roomId, () => _fetchH5Room(roomId));
+  }
+
+  /// Refreshes Douyu's time-bound play signature directly off the latest H5 script.
+  Future<String> refreshPlaySign(String roomId) async {
+    final jsEncResult = await _fetchHomeH5Enc(roomId);
+    dynamic signing;
+    try {
+      signing = jsonDecode(jsEncResult);
+    } on FormatException {
+      throw CoreError('斗鱼播放签名返回异常，请刷新重试');
+    }
+    final crptext = signing is Map && signing['data'] is Map
+        ? signing['data']['room$roomId']
+        : null;
+    if (crptext is! String || crptext.isEmpty) {
+      throw CoreError('斗鱼未返回播放签名，请刷新重试');
+    }
+    return DouyuSign.getSignAsync(crptext, roomId);
   }
 
   Future<String> _takeHomeH5Enc(String roomId) =>
@@ -360,11 +383,16 @@ class DouyuSite implements LiveSite {
 
         String formattedDuration =
             '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
-        print('斗鱼直播间 $roomId 开播时长: $formattedDuration');
+        CoreLog.d('斗鱼直播间 $roomId 开播时长: $formattedDuration');
       } catch (e) {
-        print('计算开播时长出错: $e');
+        CoreLog.d('计算开播时长出错: $e');
       }
     }
+
+    final signData = await DouyuSign.getSignAsync(
+      crptext,
+      roomInfo["room_id"].toString(),
+    );
 
     return LiveRoomDetail(
       cover: roomInfo["room_pic"].toString(),
@@ -377,7 +405,7 @@ class DouyuSite implements LiveSite {
       notice: "",
       status: status == 1 && !replay,
       danmakuData: roomInfo["room_id"].toString(),
-      data: DouyuSign.getSign(crptext, roomInfo["room_id"].toString()),
+      data: signData,
       url: "https://www.douyu.com/$roomId",
       isRecord: replay,
       showTime: showTime,
@@ -459,10 +487,18 @@ class DouyuSite implements LiveSite {
     if (realRoomId == null ||
         realRoomId == roomId ||
         !RegExp(r'^[1-9]\d*$').hasMatch(realRoomId)) {
-      throw CoreError('未获取到斗鱼直播间信息，请检查房间号或稍后刷新');
+      throw CoreError(
+        '未获取到斗鱼直播间信息，请检查房间号或稍后刷新',
+        kind: CoreErrorKind.invalidEndpoint,
+      );
     }
     final resolved = await _getBetardPayload(realRoomId);
-    if (resolved == null) throw CoreError('斗鱼直播间信息返回异常，请稍后刷新');
+    if (resolved == null) {
+      throw CoreError(
+        '斗鱼直播间信息返回异常，请稍后刷新',
+        kind: CoreErrorKind.parse,
+      );
+    }
     return resolved;
   }
 
@@ -556,7 +592,9 @@ class DouyuSite implements LiveSite {
     final room = payload['room'] as Map;
     final game = payload['game'] is Map ? payload['game'] as Map : null;
     final status = int.tryParse('${room['show_status']}');
-    if (status == null) throw StateError('斗鱼房间未返回直播状态');
+    if (status == null) {
+      throw CoreError('斗鱼房间未返回直播状态', kind: CoreErrorKind.parse);
+    }
     final bizAll =
         room['room_biz_all'] is Map ? room['room_biz_all'] as Map : null;
     final replay = room['videoLoop']?.toString() == '1' ||

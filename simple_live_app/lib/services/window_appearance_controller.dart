@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_acrylic/flutter_acrylic.dart';
 import 'package:get/get.dart';
+import 'package:simple_live_app/app/app_style.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
 
@@ -99,7 +100,7 @@ class WindowAppearanceController extends GetxController {
           WindowMaterial.solid => WindowEffect.solid,
         };
         final dark = _brightness == Brightness.dark;
-        final base = dark ? const Color(0xff202226) : const Color(0xfffaf9fc);
+        final base = dark ? const Color(0xff202226) : AppColors.lightCanvas;
         await Window.setEffect(
             effect: effect,
             dark: dark,
@@ -131,14 +132,16 @@ class WindowAppearanceController extends GetxController {
     if ((!isWindows && !isAndroid) || effective.value == WindowMaterial.solid) {
       return theme.scaffoldBackgroundColor;
     }
+    final dark = theme.brightness == Brightness.dark;
     final alpha = switch (effective.value) {
-      WindowMaterial.lightAcrylic => 35,
-      WindowMaterial.acrylic => 125,
-      WindowMaterial.mica => 20,
-      WindowMaterial.micaAlt => 32,
+      WindowMaterial.lightAcrylic => dark ? 35 : 228,
+      WindowMaterial.acrylic => dark ? 125 : 244,
+      WindowMaterial.mica => dark ? 20 : 236,
+      WindowMaterial.micaAlt => dark ? 32 : 232,
       WindowMaterial.solid => 255,
     };
-    return theme.colorScheme.surface.withAlpha(alpha);
+    return (dark ? theme.colorScheme.surface : AppColors.lightCanvas)
+        .withAlpha(alpha);
   }
 
   ThemeData theme(ThemeData base) {
@@ -146,6 +149,7 @@ class WindowAppearanceController extends GetxController {
       return base;
     }
     final colors = base.colorScheme;
+    final dark = base.brightness == Brightness.dark;
     return base.copyWith(
       scaffoldBackgroundColor: Colors.transparent,
       appBarTheme: base.appBarTheme.copyWith(
@@ -153,12 +157,23 @@ class WindowAppearanceController extends GetxController {
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0),
       navigationRailTheme: base.navigationRailTheme.copyWith(
-          backgroundColor: colors.surface.withAlpha(95),
-          indicatorColor: colors.primaryContainer.withAlpha(200)),
+          backgroundColor: dark
+              ? colors.surface.withAlpha(95)
+              : AppColors.lightNavigation.withAlpha(215),
+          indicatorColor: dark
+              ? colors.primaryContainer.withAlpha(200)
+              : AppColors.lightSelected),
       navigationBarTheme: base.navigationBarTheme.copyWith(
-          backgroundColor: colors.surface.withAlpha(210), elevation: 0),
+          backgroundColor: dark
+              ? colors.surface.withAlpha(210)
+              : AppColors.lightNavigation.withAlpha(230),
+          surfaceTintColor: Colors.transparent,
+          elevation: 0),
       cardTheme: base.cardTheme.copyWith(
-          color: colors.surface.withAlpha(215),
+          color: dark
+              ? colors.surface.withAlpha(215)
+              : AppColors.lightSurface.withAlpha(238),
+          surfaceTintColor: Colors.transparent,
           elevation: 0,
           shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),

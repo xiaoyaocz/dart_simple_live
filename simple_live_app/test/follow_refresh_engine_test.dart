@@ -444,34 +444,34 @@ void main() {
     expect(dy.liveStartTime, '1795772600');
   });
 
-  test('followSiteConcurrency 按桌面端与移动端提供高并发快路径', () {
+  test('followSiteConcurrency 按桌面端与移动端提供均衡并发防风控突发', () {
     expect(
-      followSiteConcurrency(siteId: 'douyin', globalCap: 24, isMobile: false),
-      14,
+      followSiteConcurrency(siteId: 'douyin', globalCap: 16, isMobile: false),
+      6,
     );
     expect(
-      followSiteConcurrency(siteId: 'douyin', globalCap: 24, isMobile: true),
-      8,
-    );
-    expect(
-      followSiteConcurrency(siteId: 'douyin', globalCap: 4, isMobile: true),
+      followSiteConcurrency(siteId: 'douyin', globalCap: 16, isMobile: true),
       4,
     );
     expect(
-      followSiteConcurrency(siteId: 'huya', globalCap: 24, isMobile: false),
-      20,
+      followSiteConcurrency(siteId: 'douyin', globalCap: 3, isMobile: true),
+      3,
     );
     expect(
-      followSiteConcurrency(siteId: 'douyu', globalCap: 24, isMobile: true),
-      16,
+      followSiteConcurrency(siteId: 'huya', globalCap: 16, isMobile: false),
+      8,
     );
     expect(
-      followSiteConcurrency(siteId: 'bilibili', globalCap: 24, isMobile: false),
-      14,
+      followSiteConcurrency(siteId: 'douyu', globalCap: 16, isMobile: true),
+      6,
     );
     expect(
-      followSiteConcurrency(siteId: 'bilibili', globalCap: 24, isMobile: true),
-      10,
+      followSiteConcurrency(siteId: 'bilibili', globalCap: 16, isMobile: false),
+      6,
+    );
+    expect(
+      followSiteConcurrency(siteId: 'bilibili', globalCap: 16, isMobile: true),
+      4,
     );
   });
 

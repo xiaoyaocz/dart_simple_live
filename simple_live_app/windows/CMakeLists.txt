@@ -102,10 +102,15 @@ if(PLUGIN_BUNDLED_LIBRARIES)
 endif()
 
 # Copy the native assets provided by the build.dart from all packages.
+# Exclude native_assets.json written by `flutter test` with local host paths.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")
+install(CODE "
+  file(REMOVE \"${INSTALL_BUNDLE_LIB_DIR}/native_assets.json\")
+  " COMPONENT Runtime)
 install(DIRECTORY "${NATIVE_ASSETS_DIR}"
    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
-   COMPONENT Runtime)
+   COMPONENT Runtime
+   PATTERN "native_assets.json" EXCLUDE)
 
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
@@ -115,6 +120,26 @@ install(CODE "
   " COMPONENT Runtime)
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+
+# Fail fast if QuickJS native assets were omitted by stale build hook caches.
+install(CODE "
+  set(_native_lib \"${INSTALL_BUNDLE_LIB_DIR}/dart_quickjs.dll\")
+  if(NOT EXISTS \"\${_native_lib}\")
+    message(FATAL_ERROR \"Missing required native asset: \${_native_lib}. Clean .dart_tool/flutter_build and rebuild.\")
+  endif()
+  set(_native_manifest \"${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}/NativeAssetsManifest.json\")
+  if(NOT EXISTS \"\${_native_manifest}\")
+    message(FATAL_ERROR \"Missing NativeAssetsManifest.json at \${_native_manifest}.\")
+  endif()
+  file(READ \"\${_native_manifest}\" _native_manifest_json)
+  string(FIND \"\${_native_manifest_json}\" \"package:dart_quickjs/src/quickjs_bindings.g.dart\" _idx_asset)
+  string(FIND \"\${_native_manifest_json}\" \"dart_quickjs.dll\" _idx_dll)
+  string(FIND \"\${_native_manifest_json}\" \":\\\\\\\\\" _idx_drive_bs)
+  string(FIND \"\${_native_manifest_json}\" \":/\" _idx_drive_fs)
+  if(_idx_asset EQUAL -1 OR _idx_dll EQUAL -1 OR NOT _idx_drive_bs EQUAL -1 OR NOT _idx_drive_fs EQUAL -1)
+    message(FATAL_ERROR \"Invalid NativeAssetsManifest.json (\${_native_manifest}): \${_native_manifest_json}. Clear stale .dart_tool/flutter_build cache and rebuild.\")
+  endif()
+  " COMPONENT Runtime)
 
 # Install the AOT library on non-Debug builds only.
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"

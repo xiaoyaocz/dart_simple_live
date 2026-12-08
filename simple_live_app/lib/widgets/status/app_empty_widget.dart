@@ -24,10 +24,11 @@ class AppEmptyWidget extends StatelessWidget {
                 height: 200,
                 repeat: false,
               ),
-              const Text(
+              Text(
                 "这里什么都没有",
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(
+                    fontSize: 12, color: AppColors.secondaryText(context)),
               ),
             ],
           ),

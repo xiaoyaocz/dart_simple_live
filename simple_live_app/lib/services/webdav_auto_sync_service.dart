@@ -18,6 +18,7 @@ import 'package:simple_live_app/modules/sync/remote_sync/webdav/webdav_client.da
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
+import 'package:simple_live_app/services/network_status_service.dart';
 
 class WebDavRecoverySummary {
   const WebDavRecoverySummary({
@@ -42,11 +43,21 @@ class WebDavAutoSyncService extends GetxService {
     Future<List<int>> Function()? buildBackupBytesOverride,
     bool Function()? hasCredentialsOverride,
     bool Function()? autoSyncEnabledOverride,
+    bool Function()? wifiOnlyOverride,
+    bool Function()? isOfflineOverride,
+    bool Function()? isWifiOverride,
+    void Function(bool)? setPendingUploadOverride,
+    bool Function()? readPendingUploadOverride,
   })  : _uploadOverride = uploadOverride,
         _downloadOverride = downloadOverride,
         _buildBackupBytesOverride = buildBackupBytesOverride,
         _hasCredentialsOverride = hasCredentialsOverride,
-        _autoSyncEnabledOverride = autoSyncEnabledOverride;
+        _autoSyncEnabledOverride = autoSyncEnabledOverride,
+        _wifiOnlyOverride = wifiOnlyOverride,
+        _isOfflineOverride = isOfflineOverride,
+        _isWifiOverride = isWifiOverride,
+        _setPendingUploadOverride = setPendingUploadOverride,
+        _readPendingUploadOverride = readPendingUploadOverride;
 
   static WebDavAutoSyncService get instance => Get.find<WebDavAutoSyncService>();
 
@@ -69,13 +80,20 @@ class WebDavAutoSyncService extends GetxService {
   final Future<List<int>> Function()? _buildBackupBytesOverride;
   final bool Function()? _hasCredentialsOverride;
   final bool Function()? _autoSyncEnabledOverride;
+  final bool Function()? _wifiOnlyOverride;
+  final bool Function()? _isOfflineOverride;
+  final bool Function()? _isWifiOverride;
+  final void Function(bool)? _setPendingUploadOverride;
+  final bool Function()? _readPendingUploadOverride;
 
   final isSyncing = false.obs;
   final lastAutoSyncStatus = ''.obs;
 
   Timer? _debounceTimer;
   Timer? _startupTimer;
+  StreamSubscription<NetworkTransition>? _networkSubscription;
   bool _pendingUploadAfterSync = false;
+  bool _memoryPendingUpload = false;
   int _suppressMutationDepth = 0;
   bool _closed = false;
 
@@ -91,6 +109,87 @@ class WebDavAutoSyncService extends GetxService {
     return AppSettingsController.instance.webDavAutoSync.value;
   }
 
+  bool get wifiOnlyEnabled {
+    if (_wifiOnlyOverride != null) return _wifiOnlyOverride!();
+    if (!Get.isRegistered<AppSettingsController>()) return false;
+    return AppSettingsController.instance.webDavWifiOnly.value;
+  }
+
+  bool get _isOffline {
+    if (_isOfflineOverride != null) return _isOfflineOverride!();
+    if (!Get.isRegistered<NetworkStatusService>()) return false;
+    return NetworkStatusService.instance.isOffline.value;
+  }
+
+  bool get _isWifi {
+    if (_isWifiOverride != null) return _isWifiOverride!();
+    if (!Get.isRegistered<NetworkStatusService>()) return true;
+    final net = NetworkStatusService.instance;
+    if (!net.isWifi.value && !net.isCellular.value && !net.isOffline.value) {
+      return true;
+    }
+    return net.isWifi.value;
+  }
+
+  bool get hasPendingUpload {
+    if (_readPendingUploadOverride != null) {
+      return _readPendingUploadOverride!();
+    }
+    if (Get.isRegistered<LocalStorageService>()) {
+      return LocalStorageService.instance
+          .getValue(LocalStorageService.kWebDAVPendingUpload, false);
+    }
+    return _memoryPendingUpload;
+  }
+
+  void _setPendingUpload(bool pending) {
+    _memoryPendingUpload = pending;
+    if (_setPendingUploadOverride != null) {
+      _setPendingUploadOverride!(pending);
+      return;
+    }
+    if (Get.isRegistered<LocalStorageService>()) {
+      unawaited(LocalStorageService.instance
+          .setValue(LocalStorageService.kWebDAVPendingUpload, pending));
+    }
+  }
+
+  bool _canSyncNow({bool recordPending = false}) {
+    if (_isOffline) {
+      if (recordPending) {
+        _setPendingUpload(true);
+        lastAutoSyncStatus.value = '待联网自动上传';
+      }
+      return false;
+    }
+    if (wifiOnlyEnabled && !_isWifi) {
+      if (recordPending) {
+        _setPendingUpload(true);
+        lastAutoSyncStatus.value = '等待 Wi-Fi 自动上传';
+      }
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  void onInit() {
+    super.onInit();
+    if (Get.isRegistered<NetworkStatusService>()) {
+      _networkSubscription = NetworkStatusService.instance.transitions.listen(
+        (transition) {
+          if (_closed || !autoSyncEnabled || !hasCredentials) return;
+          if ((transition == NetworkTransition.reconnected ||
+                  transition == NetworkTransition.switchedToWifi) &&
+              hasPendingUpload &&
+              _canSyncNow()) {
+            unawaited(uploadSilent());
+          }
+        },
+      );
+    }
+  }
+
   DAVClient _createClient() {
     final uri = LocalStorageService.instance
         .getValue(LocalStorageService.kWebDAVUri, '');
@@ -103,19 +202,28 @@ class WebDavAutoSyncService extends GetxService {
 
   void scheduleStartupSync() {
     if (_closed || !autoSyncEnabled || !hasCredentials) return;
+    if (!_canSyncNow()) return;
     _startupTimer?.cancel();
     _startupTimer = Timer(startupDelay, () {
       if (_closed || !autoSyncEnabled || !hasCredentials) return;
-      unawaited(recoverSilent());
+      if (!_canSyncNow()) return;
+      if (hasPendingUpload) {
+        unawaited(uploadSilent());
+      } else {
+        unawaited(recoverSilent());
+      }
     });
   }
 
   void scheduleUpload() {
     if (_closed || _suppressMutationDepth > 0) return;
     if (!autoSyncEnabled || !hasCredentials) return;
+    _setPendingUpload(true);
+    if (!_canSyncNow(recordPending: true)) return;
     _debounceTimer?.cancel();
     _debounceTimer = Timer(debounceDuration, () {
       if (_closed || !autoSyncEnabled || !hasCredentials) return;
+      if (!_canSyncNow(recordPending: true)) return;
       if (isSyncing.value) {
         _pendingUploadAfterSync = true;
         return;
@@ -134,13 +242,16 @@ class WebDavAutoSyncService extends GetxService {
 
   Future<bool> uploadSilent() async {
     if (_closed || isSyncing.value || !hasCredentials) return false;
+    if (!_canSyncNow(recordPending: true)) return false;
     try {
       await uploadBackup();
+      _setPendingUpload(false);
       lastAutoSyncStatus.value = '自动上传完成 ${Utils.parseTime(DateTime.now())}';
       return true;
     } catch (e) {
+      _setPendingUpload(true);
       Log.w('WebDAV 自动上传失败：$e');
-      lastAutoSyncStatus.value = '自动上传失败';
+      lastAutoSyncStatus.value = '待联网自动上传';
       return false;
     }
   }
@@ -183,6 +294,7 @@ class WebDavAutoSyncService extends GetxService {
           uploadTime.millisecondsSinceEpoch,
         );
       }
+      _setPendingUpload(false);
       return uploadTime;
     } finally {
       isSyncing.value = false;
@@ -448,6 +560,8 @@ class WebDavAutoSyncService extends GetxService {
   void onClose() {
     _closed = true;
     cancelPending();
+    unawaited(_networkSubscription?.cancel());
+    _networkSubscription = null;
     super.onClose();
   }
 }

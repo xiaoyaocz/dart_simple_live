@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:simple_live_app/services/windows_direct_network.dart';
+import 'package:simple_live_app/services/direct_network.dart';
 import 'package:simple_live_app/services/window_appearance_controller.dart';
 import 'package:simple_live_app/widgets/mobile_material_background.dart';
+import 'package:simple_live_app/widgets/windows_window_chrome.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -24,20 +25,29 @@ import 'package:simple_live_app/app/utils/listen_fourth_button.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
 import 'package:simple_live_app/models/db/history.dart';
+import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/desktop_fullscreen_exit.dart';
+import 'package:simple_live_app/modules/live_room/player/player_pool.dart';
+import 'package:simple_live_app/modules/multi_view/multi_view_controller.dart';
 import 'package:simple_live_app/modules/other/debug_log_page.dart';
 import 'package:simple_live_app/routes/app_pages.dart';
 import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
+import 'package:simple_live_app/services/device_capability.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/services/live_notification_service.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
+import 'package:simple_live_app/services/mobile_deep_link_service.dart';
+import 'package:simple_live_app/services/network_status_service.dart';
+import 'package:simple_live_app/services/offline_snapshot_cache.dart';
 import 'package:simple_live_app/services/playback_route_history.dart';
+import 'package:simple_live_app/services/room_startup_cache.dart';
 import 'package:simple_live_app/services/sync_service.dart';
-import 'package:simple_live_app/services/system_proxy_service.dart';
 import 'package:simple_live_app/services/webdav_auto_sync_service.dart';
+import 'package:simple_live_app/widgets/async_cached_network_image_provider.dart';
+import 'package:simple_live_app/widgets/danmaku/utils/utils.dart';
 import 'package:simple_live_app/widgets/status/app_loadding_widget.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/http_client.dart' as core_http;
@@ -47,7 +57,7 @@ import 'package:path/path.dart' as p;
 import 'package:dynamic_color/dynamic_color.dart';
 
 void main() async {
-  WindowsDirectNetwork.initialize();
+  DirectNetwork.initialize();
   WidgetsFlutterBinding.ensureInitialized();
   // 给图片缓存一个明确上限：默认 100MB，关注列表 + 全屏抽屉 + 封面同时铺开
   // 时很容易顶到上限，而每一张解码图在 Android 上还要占一份 GPU 纹理。
@@ -55,14 +65,11 @@ void main() async {
   final imageCache = PaintingBinding.instance.imageCache;
   imageCache.maximumSize = 500;
   imageCache.maximumSizeBytes = 64 << 20;
-  await SystemProxyService.instance.initialize();
-  core_http.HttpClient.instance.enableHttp2(
-    shouldUseHttp2: (uri) =>
-        !Platform.isAndroid ||
-        SystemProxyService.instance.playbackProxy(uri.toString()) == null,
-  );
-  await migrateData();
-  await initWindow();
+  core_http.HttpClient.instance.enableHttp2();
+  await Future.wait<void>([
+    migrateData(),
+    initWindow(),
+  ]);
   MediaKit.ensureInitialized();
   await Hive.initFlutter(
     (!Platform.isAndroid && !Platform.isIOS)
@@ -71,7 +78,6 @@ void main() async {
   );
   //初始化服务
   await initServices();
-  unawaited(FollowService.instance.warmupNetwork());
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   //设置状态栏为透明
   SystemUiOverlayStyle systemUiOverlayStyle = const SystemUiOverlayStyle(
@@ -81,6 +87,15 @@ void main() async {
   );
   SystemChrome.setSystemUIOverlayStyle(systemUiOverlayStyle);
   runApp(const MyApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(FollowService.instance.warmupNetwork());
+    if (Get.isRegistered<WebDavAutoSyncService>()) {
+      WebDavAutoSyncService.instance.scheduleStartupSync();
+    }
+    if (Get.isRegistered<MobileDeepLinkService>()) {
+      unawaited(MobileDeepLinkService.instance.initialize());
+    }
+  });
 }
 
 /// 将Hive数据迁移到Application Support
@@ -135,10 +150,13 @@ Future initWindow() async {
     center: true,
     title: "Simple Live",
   );
-  windowManager.waitUntilReadyToShow(windowOptions, () async {
-    await windowManager.show();
-    await windowManager.focus();
-  });
+  await windowManager.waitUntilReadyToShow(
+    windowOptions,
+    Platform.isWindows ? null : () async {
+      await windowManager.show();
+      await windowManager.focus();
+    },
+  );
 }
 
 Future initServices() async {
@@ -146,20 +164,24 @@ Future initServices() async {
   Hive.registerAdapter(HistoryAdapter());
   Hive.registerAdapter(FollowUserTagAdapter());
 
-  //包信息
-  Utils.packageInfo = await PackageInfo.fromPlatform();
-  //本地存储
+  // 包信息与核心存储并行初始化，减少冷启动串行等待。
   Log.d("Init LocalStorage Service");
-  await Get.put(LocalStorageService()).init();
+  await Future.wait<void>([
+    PackageInfo.fromPlatform().then((info) => Utils.packageInfo = info),
+    Get.put(LocalStorageService()).init(),
+    Get.put(DBService()).init(),
+  ]);
+  OfflineSnapshotCache.instance.enable();
   PlaybackRouteHistory.instance.attachPersistence(
     read: () => LocalStorageService.instance
         .getValue(LocalStorageService.kPlaybackRouteHistory, ''),
     write: (json) => LocalStorageService.instance
         .setValue(LocalStorageService.kPlaybackRouteHistory, json),
   );
-  await Get.put(DBService()).init();
   //初始化设置控制器
   Get.put(AppSettingsController());
+  Get.put(NetworkStatusService());
+  Get.put(MobileDeepLinkService());
   await Get.put(WindowAppearanceController()).initialize();
 
   Get.put(BiliBiliAccountService());
@@ -170,9 +192,10 @@ Future initServices() async {
 
   await Get.put(LiveNotificationService()).initialize();
 
-  Get.put(WebDavAutoSyncService()).scheduleStartupSync();
+  Get.put(WebDavAutoSyncService());
 
   Get.put(FollowService());
+  unawaited(DeviceCapability.instance.probe());
 
   initCoreLog();
 }
@@ -220,6 +243,29 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   final _keyboardFocusNode = FocusNode();
   bool _handlingClose = false;
   bool _exitingFullScreen = false;
+  bool _exitingDesktopApp = false;
+
+  Future<void> _gracefulExitDesktopApp() async {
+    if (_exitingDesktopApp) return;
+    _exitingDesktopApp = true;
+    try {
+      await Future.wait<void>([
+        for (final room in LiveRoomController.activeControllers.toList())
+          room.shutdownForAppExit().catchError((Object _) {}),
+        if (Get.isRegistered<MultiViewController>())
+          Get.delete<MultiViewController>(force: true).then((_) {}).catchError((Object _) {}),
+        PlaybackRouteHistory.instance.flushPersistence().catchError((Object _) {}),
+        DouyinSignWorker.instance.dispose().catchError((Object _) {}),
+        DouyuSignWorker.instance.dispose().catchError((Object _) {}),
+        PlayerPool.instance.clear().catchError((Object _) {}),
+      ]).timeout(const Duration(milliseconds: 1500));
+    } catch (_) {
+    } finally {
+      try {
+        await _windowChannel.invokeMethod('exitApp');
+      } catch (_) {}
+    }
+  }
 
   Future<bool> _exitPlayerFullScreen() async {
     if (_exitingFullScreen) return true;
@@ -238,6 +284,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     if (Platform.isWindows) {
       _windowChannel.setMethodCallHandler((call) async {
         if (call.method == 'onCloseRequest') await _handleCloseRequest();
+        if (call.method == 'onTrayExitRequest') await _gracefulExitDesktopApp();
         if (call.method == 'onAppearanceChanged') {
           await Get.find<WindowAppearanceController>().apply();
         }
@@ -270,6 +317,20 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     if (Platform.isWindows) Get.find<WindowAppearanceController>().apply();
   }
 
+  @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    final imageCache = PaintingBinding.instance.imageCache;
+    imageCache.clear();
+    imageCache.clearLiveImages();
+    AsyncCachedNetworkImageProvider.clearMemoryWarmTracking();
+    DmUtils.clearImageCache();
+    RoomStartupCache.instance.clear();
+    unawaited(PlayerPool.instance.clear());
+    unawaited(DouyinSignWorker.instance.dispose());
+    unawaited(DouyuSignWorker.instance.dispose());
+  }
+
   Future<void> _handleCloseRequest() async {
     if (_handlingClose) return;
     _handlingClose = true;
@@ -285,7 +346,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 return Dialog(
                   backgroundColor: isDark
                       ? const Color(0xFF242424)
-                      : colors.surfaceContainerHigh,
+                      : colors.surface,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(20),
                   ),
@@ -326,7 +387,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                                 style: FilledButton.styleFrom(
                                   backgroundColor: isDark
                                       ? const Color(0xFF302F2D)
-                                      : colors.surfaceContainerHighest,
+                                      : AppColors.lightHover,
                                   foregroundColor: isDark
                                       ? Colors.white70
                                       : colors.onSurface,
@@ -361,9 +422,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               .setValue(LocalStorageService.kCloseAction, action);
         }
       }
-      if (action == 1 || action == 2) {
-        await _windowChannel
-            .invokeMethod(action == 1 ? 'exitApp' : 'hideToTray');
+      if (action == 1) {
+        await _gracefulExitDesktopApp();
+      } else if (action == 2) {
+        await _windowChannel.invokeMethod('hideToTray');
       }
     } catch (error, stackTrace) {
       Log.e('关闭窗口失败：$error', stackTrace);
@@ -394,7 +456,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       return GetMaterialApp(
         title: "Simple Live",
         theme: Get.find<WindowAppearanceController>().theme(
-            AppStyle.lightTheme.copyWith(colorScheme: lightColorScheme)),
+            AppStyle.lightThemeFor(lightColorScheme)),
         darkTheme: Get.find<WindowAppearanceController>().theme(
             AppStyle.darkTheme.copyWith(colorScheme: darkColorScheme)),
         themeMode:
@@ -502,7 +564,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             // One tint layer only: nested transparent Scaffolds must not accumulate opacity.
             return ColoredBox(
               color: Get.find<WindowAppearanceController>().tint(Theme.of(context)),
-              child: content,
+              child: Platform.isWindows
+                  ? WindowsWindowChrome(child: content)
+                  : content,
             );
           },
         ),

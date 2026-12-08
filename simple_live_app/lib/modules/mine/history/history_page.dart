@@ -1,3 +1,4 @@
+import 'package:simple_live_app/widgets/app_top_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:simple_live_app/app/app_style.dart';
@@ -13,10 +14,11 @@ class HistoryPage extends GetView<HistoryController> {
 
   @override
   Widget build(BuildContext context) {
-    var rowCount = MediaQuery.of(context).size.width ~/ 500;
+    var rowCount = MediaQuery.sizeOf(context).width ~/ 500;
     if (rowCount < 1) rowCount = 1;
     return Scaffold(
-      appBar: AppBar(
+      appBar: appTopBar(
+        context,
         title: const Text("观看记录"),
         actions: [
           TextButton.icon(
@@ -72,9 +74,9 @@ class HistoryPage extends GetView<HistoryController> {
                         AppStyle.hGap4,
                         Text(
                           site.name,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: Colors.grey,
+                            color: AppColors.secondaryText(context),
                           ),
                         ),
                       ],
@@ -82,7 +84,7 @@ class HistoryPage extends GetView<HistoryController> {
                   ),
                   Text(
                     Utils.parseTime(item.updateTime),
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    style: TextStyle(fontSize: 12, color: AppColors.secondaryText(context)),
                   ),
                 ],
               ),

@@ -20,7 +20,7 @@
 - [功能特性](#功能特性) · [平台支持](#平台支持) · [界面展示](#界面展示)
 - [下载安装](#下载安装) · [使用指南](#使用指南)
 - [技术架构](#技术架构) · [编译指南](#编译指南) · [更新与反馈](#更新与反馈)
-- [作者与许可](#作者与许可)
+- [支持开发](#支持开发) · [作者与许可](#作者与许可)
 
 ## 功能特性
 
@@ -143,19 +143,16 @@ flutter build apk --release --split-per-abi --target-platform android-arm64
 - **更新日志**见 [CHANGELOG.md](CHANGELOG.md)，包含版本改动、对应提交和验证状态。
 - **问题反馈**请提交到 [GitHub Issues](https://github.com/xiaofeng3539/dart_simple_live/issues)。请附系统版本、应用版本、直播平台、复现步骤，以及已移除敏感信息的截图或日志。播放问题可附公开直播间链接或房间号。
 
+## 支持开发
+
+如果这个项目对你有帮助，可以自愿使用以下微信收款码支持开发。捐款不影响软件功能或问题反馈。
+
+<p align="center"><img src="assets/donate_wechat_qr.png" width="208" height="208" alt="微信收款码"></p>
+
 ## 作者与许可
 
 当前仓库由潇风风（`xiaofeng3539`）维护。上游 Simple Live 由 `xiaoyaocz` 开发。项目采用 [GNU GPL v3](LICENSE)。[上游仓库](https://github.com/xiaoyaocz/dart_simple_live)
 
 项目参考了 [AllLive](https://github.com/xiaoyaocz/AllLive)、[dart_tars_protocol](https://github.com/xiaoyaocz/dart_tars_protocol.git)、[real-url](https://github.com/wbt5/real-url)、[Bilibili-Live-API](https://github.com/lovelyyoshino/Bilibili-Live-API)、[danmaku](https://github.com/IsoaSFlus/danmaku)、[huya-danmu](https://github.com/BacooTang/huya-danmu)、[Tars](https://github.com/TarsCloud/Tars)、[douyin-live](https://github.com/YunzhiYike/douyin-live) 和 [Tiktok_Signature](https://github.com/5ime/Tiktok_Signature)。感谢原作者与贡献者。
-
-<details>
-<summary>支持开发（自愿）</summary>
-
-<p align="center"><img src="assets/donate_wechat_qr.png" width="208" height="208" alt="微信捐款码"></p>
-
-捐款不影响软件功能或问题反馈。
-
-</details>
 
 本项目用于学习和交流。直播内容、账号及相关服务由各平台提供，请遵守平台规则及当地法律法规。若涉及您的合法权益，请联系维护者。

@@ -7,8 +7,6 @@ import 'package:simple_live_app/services/room_emoticons.dart';
 import 'package:simple_live_app/services/self_danmaku_identity.dart';
 import 'package:simple_live_app/services/search_danmaku_credentials.dart';
 import 'package:simple_live_app/services/danmaku_throttle.dart';
-import 'package:simple_live_app/services/adaptive_quality_downgrade_policy.dart';
-import 'package:simple_live_app/services/device_capability.dart';
 import 'package:simple_live_app/services/live_catchup_controller.dart';
 import 'package:simple_live_app/services/network_status_service.dart';
 import 'package:simple_live_app/services/playback_diagnostics.dart';
@@ -125,23 +123,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   @visibleForTesting
   bool get hasShownMobileDropHint => _mobileDropToastShown;
 
-  DeviceTier get _effectiveMobileTier => DeviceCapability.instance.effectiveTier(
-        performanceMode: AppSettingsController.instance.performanceMode.value,
-      );
-
   final _liveCatchup = LiveCatchupController();
-  final _qualityDowngradePolicy = AdaptiveQualityDowngradePolicy();
   @visibleForTesting
   DateTime Function() qualityPolicyClock = DateTime.now;
   DateTime? _rebufferStartedAt;
-  bool get canRestoreOriginalQuality {
-    final original = _qualityDowngradePolicy.originalQualityIndex;
-    return original != null &&
-        original != currentQuality &&
-        original >= 0 &&
-        original < qualites.length &&
-        qualites[original].isAvailable;
-  }
   double _appliedPlaybackRate = 1.0;
   Duration? _liveLagBaseline;
   (Duration, Duration)? _previousLagSample;
@@ -154,6 +139,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   StartupTraceSession? _traceSession;
   DateTime? _lastDouyinShadowSwitchAt;
   Timer? _routeSwitchFadeTimer;
+  Timer? _foregroundVideoVerifyTimer;
+  DateTime? _backgroundEnteredAt;
   bool _isShadowLineSwitch = false;
   double? _lastSampledCacheSeconds;
   static const _backgroundPlaybackChannel =
@@ -173,11 +160,11 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       return;
     }
     try {
-      await _backgroundPlaybackChannel.invokeMethod('start', {
+      final started = await _backgroundPlaybackChannel.invokeMethod<bool>('start', {
         'title': detail.value?.title ?? '',
         'userName': detail.value?.userName ?? '',
       });
-      _backgroundForegroundServiceStarted = true;
+      _backgroundForegroundServiceStarted = started ?? true;
     } catch (e) {
       Log.d('启动后台播放服务失败：${e.runtimeType}');
     }
@@ -231,18 +218,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   double? _nativeFpsCeiling;
 
   void _syncDanmakuTierLimits() {
-    if (isMobilePlayback) {
-      final tier = _effectiveMobileTier;
-      _danmakuThrottle.setTierLimits(
-        rateMultiplier: DeviceCapability.instance.danmakuRateMultiplier(tier),
-        maxActiveOnScreen: DeviceCapability.instance.maxActiveDanmaku(tier),
-      );
-    } else {
-      _danmakuThrottle.setTierLimits(
-        rateMultiplier: 1.0,
-        maxActiveOnScreen: 120,
-      );
-    }
+    _danmakuThrottle.setTierLimits(
+      rateMultiplier: 1.0,
+      maxActiveOnScreen: isMobilePlayback ? 160 : 120,
+    );
   }
 
   void _syncNetworkClassFromService() {
@@ -311,8 +290,6 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     }
     final baseline = _liveLagBaseline;
     final buffered = sample.cacheSeconds;
-    final allowSevere = !isMobilePlayback ||
-        DeviceCapability.instance.allowSevereCatchup(_effectiveMobileTier);
     final targetRate = _liveCatchup.evaluate(
       baseline != null && buffered != null && buffered > 4.0 &&
           previous != null && position > previous.$2
@@ -321,7 +298,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       enabled: settings.liveCatchupEnable.value,
       buffering: player.state.buffering,
       active: sampleActive && !audioOnlyMode.value,
-      allowSevere: allowSevere,
+      allowSevere: true,
     );
     _applyCatchupRate(targetRate);
 
@@ -418,81 +395,6 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     } else {
       _nativeDropGuard.reset();
     }
-
-    // 4. 可选弱网自动降档与稳定后自动回升（默认关闭）
-    if (sampleActive && !audioOnlyMode.value) {
-      _qualityDowngradePolicy.recordCacheSample(
-        sample.cacheSeconds,
-        qualityPolicyClock(),
-        buffering: player.state.buffering,
-      );
-      _evaluateAdaptiveQualityDowngrade();
-    }
-  }
-
-  void _evaluateAdaptiveQualityDowngrade() {
-    if (_roomClosed ||
-        isBackground ||
-        roomOffline.value ||
-        _strictDouyinQuality ||
-        qualites.length <= 1 ||
-        currentQuality < 0 ||
-        currentQuality >= qualites.length) {
-      return;
-    }
-    final decision = _qualityDowngradePolicy.evaluate(
-      enabled: AppSettingsController.instance.weakNetworkAutoDowngrade.value,
-      currentIndex: currentQuality,
-      availableQualities: qualites.map((q) => q.isAvailable).toList(),
-      now: qualityPolicyClock(),
-    );
-    final targetIndex = decision.targetIndex;
-    if (targetIndex == null) return;
-    if (decision.action == AdaptiveQualityAction.downgrade) {
-      _switchQualityAutomatically(targetIndex);
-      addSysMsg(
-        '弱网波动，已自动降至「${qualites[targetIndex].quality}」',
-        data: const <String, String>{'action': 'restore_quality'},
-      );
-      chatRenderRevision.value++;
-    } else if (decision.action == AdaptiveQualityAction.upgrade) {
-      _switchQualityAutomatically(targetIndex);
-      addSysMsg('网络已稳定，已自动恢复至「${qualites[targetIndex].quality}」');
-      chatRenderRevision.value++;
-    }
-  }
-
-  void _switchQualityAutomatically(int index) {
-    if (index < 0 || index >= qualites.length || !qualites[index].isAvailable) {
-      return;
-    }
-    _playback.waitingForNetwork = false;
-    _playback.resetRecoveryBackoff();
-    _nativeFpsCeiling = null;
-    _nativeAutoSelection = false;
-    _nativeDropGuard.reset();
-    _windowsDropGuard.reset();
-    _resetMobileDropState();
-    currentQuality = index;
-    getPlayUrl();
-  }
-
-  void restoreOriginalQuality() {
-    final original = _qualityDowngradePolicy.originalQualityIndex;
-    if (original == null ||
-        original < 0 ||
-        original >= qualites.length ||
-        !qualites[original].isAvailable) {
-      return;
-    }
-    if (original == currentQuality) {
-      _qualityDowngradePolicy.reset();
-      chatRenderRevision.value++;
-      return;
-    }
-    final label = qualites[original].quality;
-    selectManualQuality(original);
-    SmartDialog.showToast('已恢复原画质「$label」');
   }
 
   var currentQualityInfo = "".obs;
@@ -1291,8 +1193,6 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       siteId: site.id,
       roomId: roomId,
       networkClass: _networkClass.name,
-      deviceTier: _effectiveMobileTier.name,
-      performanceMode: AppSettingsController.instance.performanceMode.value,
       usedPlayerPool: usedPooledPlayer,
     );
     // 网络类型判断和播放器初始化都不依赖房间数据，先和下面的请求并行跑，
@@ -1438,7 +1338,6 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _nativeDropGuard.reset();
     _windowsDropGuard.reset();
     _mobileDropGuard.reset();
-    _qualityDowngradePolicy.reset();
     currentQuality = -1;
 
     try {
@@ -1473,10 +1372,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       final cellular =
           preferNativeFps && usesCellularQuality && await _isCellularNetwork();
       if (!_isCurrentRequest(request)) return;
-      final tier = _effectiveMobileTier;
-      final allowHighFps = !isMobilePlayback ||
-          DeviceCapability.instance.allowHighFpsAutoSelection(tier);
-      _nativeAutoSelection = preferNativeFps && !cellular && allowHighFps;
+      _nativeAutoSelection = preferNativeFps && !cellular;
       if (qualityLevel == 2) {
         //最高
         currentQuality = 0;
@@ -1487,19 +1383,6 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         //中间值
         int middle = (playQualites.length / 2).floor();
         currentQuality = middle;
-      }
-
-      if (isMobilePlayback &&
-          DeviceCapability.instance.shouldCapInitialQuality(tier) &&
-          currentQuality == 0 &&
-          playQualites.length > 2) {
-        final capped = playQualites.indexWhere(
-          (q) => q.isAvailable,
-          1,
-        );
-        if (capped > 0) {
-          currentQuality = capped;
-        }
       }
 
       if (_nativeAutoSelection) {
@@ -1574,6 +1457,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         detail.value == null) {
       return;
     }
+    _syncNetworkClassFromService();
     final quality = qualites[index];
     final roomDetail = detail.value!;
     try {
@@ -1612,21 +1496,20 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           !PlaybackRouteHistory.instance
               .hasProvenRoute(site.id, servedQuality, urls);
       if (preferred > 0) urls.insert(0, urls.removeAt(preferred));
-      final boundedUrls = (isMobilePlayback &&
-              _networkClass == NetworkClass.weak &&
-              urls.length > 2)
-          ? [
-              urls.first,
-              site.id == Constant.kDouyin
-                  ? urls.skip(1).firstWhere(
-                      (url) => PlayerProfile.isHlsUrl(url) !=
-                          PlayerProfile.isHlsUrl(urls.first),
-                      orElse: () => urls[1],
-                    )
-                  : urls[1],
-            ]
-          : urls;
-      playUrls.value = boundedUrls;
+      if (isMobilePlayback &&
+          _networkClass == NetworkClass.weak &&
+          site.id == Constant.kDouyin &&
+          urls.length > 2) {
+        final altIndex = urls.indexWhere(
+          (url) =>
+              PlayerProfile.isHlsUrl(url) != PlayerProfile.isHlsUrl(urls.first),
+          1,
+        );
+        if (altIndex > 1) {
+          urls.insert(1, urls.removeAt(altIndex));
+        }
+      }
+      playUrls.value = urls;
       _markOpen('地址');
       _traceSession?.mark('playUrl');
       playHeaders = playUrl.headers;
@@ -1639,7 +1522,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       initPlaylist(currentRequest);
       if (shouldProbe) {
         unawaited(_probeStartupBackup(
-            currentRequest, boundedUrls, servedQuality, playUrl.headers));
+            currentRequest, urls, servedQuality, playUrl.headers));
       }
     } catch (e) {
       if (!_isCurrentRequest(currentRequest)) return;
@@ -1709,8 +1592,12 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     // Otherwise an action during startup can queue a second open after first frame.
     unawaited(setPlayer());
   }
-  PlayerBufferPhase get _initialPlaybackPhase =>
-      (isMobilePlayback && AppSettingsController.instance.playerBufferMode.value == 0)
+  PlayerBufferPhase _initialPlaybackPhaseFor({required bool isRecovery}) =>
+      (isMobilePlayback &&
+              AppSettingsController.instance.playerBufferMode.value == 0 &&
+              !isRecovery &&
+              mediaErrorRetryCount == 0 &&
+              currentLineIndex == 0)
           ? PlayerBufferPhase.firstFrame
           : PlayerBufferPhase.startup;
 
@@ -1753,7 +1640,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
         _liveLagBaseline = null;
         _previousLagSample = null;
         final isHls = PlayerProfile.isHlsUrl(url);
-        final initialPhase = _initialPlaybackPhase;
+        final initialPhase = _initialPlaybackPhaseFor(isRecovery: keepFrame);
         await _setBufferPhase(initialPhase, isHls: isHls);
         if (!isCurrent()) return;
         final nativePlayer = tryNativePlatform();
@@ -1813,8 +1700,12 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
             Log.d('视频输出就绪 ${videoOutputWatch.elapsedMilliseconds}ms（播放器回调）');
           }).catchError((Object error) => Log.d('视频输出计时失败：$error')));
         }
-        if (isCurrent() && (audioOnlyMode.value || _backgroundAudioDowngraded)) {
-          await setVideoTrackEnabled(false);
+        if (isCurrent()) {
+          if (audioOnlyMode.value || _backgroundAudioDowngraded) {
+            await setVideoTrackEnabled(false);
+          } else if (isVideoTrackDisabled) {
+            await setVideoTrackEnabled(true);
+          }
         }
         if (native != null && isCurrent()) {
           try {
@@ -1890,7 +1781,11 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       final native = player.platform;
       if (native is! NativePlayer) return null;
       final handle = await native.handle;
-      if (_roomClosed || handle == 0) return null;
+      if (_roomClosed) return null;
+      if (handle == 0) {
+        markPoolEntryTainted();
+        return null;
+      }
       if (_nativePlaybackEvents?.isDisposed ?? false) {
         _nativePlaybackEvents = null;
       }
@@ -1902,6 +1797,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       _nativePlaybackEvents!.reset();
       return native;
     } catch (_) {
+      markPoolEntryTainted();
       return null;
     }
   }
@@ -1978,6 +1874,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     bool startup = false,
     bool nativeTerminal = false,
     bool immediate = false,
+    bool forceRecover = false,
   }) async {
     final request = _playback.generation;
     if (_playback.recovery != null ||
@@ -2019,6 +1916,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
             startup: startup,
             nativeTerminal: nativeTerminal,
             immediate: true,
+            forceRecover: forceRecover,
           ));
         });
         return;
@@ -2034,6 +1932,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
           openRevision != _playback.openRevision) {
         return false;
       }
+      if (forceRecover) return true;
       final state = player.state;
       return state.position <= position &&
           (nativeTerminal || !(state.playing && !state.buffering && !state.completed));
@@ -2451,17 +2350,6 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       _playback.shortBufferingTimer = null;
       _playback.shadowSwitchTimer?.cancel();
       _playback.shadowSwitchTimer = null;
-      if (rebufferElapsed > Duration.zero &&
-          hasPlayed.value &&
-          !isBackground &&
-          !roomOffline.value &&
-          !_roomClosed) {
-        _qualityDowngradePolicy.recordRebuffer(
-          rebufferElapsed,
-          qualityPolicyClock(),
-        );
-        _evaluateAdaptiveQualityDowngrade();
-      }
       return;
     }
     if (_playback.bufferingTimer?.isActive ?? false) return;
@@ -3061,7 +2949,6 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     resetWindowsDropDegradation();
     _playback.waitingForNetwork = false;
     _playback.resetRecoveryBackoff();
-    _qualityDowngradePolicy.reset();
     chatRenderRevision.value++;
     _nativeFpsCeiling = null;
     _nativeAutoSelection = false;
@@ -3473,11 +3360,20 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     _lastDouyinShadowSwitchAt = null;
     _routeSwitchFadeTimer?.cancel();
     _routeSwitchFadeTimer = null;
+    _foregroundVideoVerifyTimer?.cancel();
+    _foregroundVideoVerifyTimer = null;
     routeSwitchFading.value = false;
     _pendingForegroundRecovery = false;
     _isBackgroundAudioSession = false;
+    _backgroundAudioDowngraded = false;
+    _backgroundEnteredAt = null;
+    if (!isBackground) {
+      _backgroundDanmakuPaused = false;
+    }
+    if (isVideoTrackDisabled && !audioOnlyMode.value) {
+      unawaited(setVideoTrackEnabled(true));
+    }
     unawaited(_stopAndroidBackgroundPlaybackService());
-    _qualityDowngradePolicy.reset();
     resetWindowsDropDegradation();
     _lineWatch.stop();
     _playback.advance();
@@ -3531,6 +3427,52 @@ ${errorStackTrace ?? ''}''');
   @override
   bool get isBackgroundForWakelock => isBackground;
 
+  void _scheduleForegroundVideoVerify() {
+    _foregroundVideoVerifyTimer?.cancel();
+    final request = _playback.generation;
+    _foregroundVideoVerifyTimer = Timer(const Duration(milliseconds: 2500), () async {
+      _foregroundVideoVerifyTimer = null;
+      if (!_isCurrentRequest(request) ||
+          isBackground ||
+          audioOnlyMode.value ||
+          roomOffline.value ||
+          _playback.recovery != null ||
+          playUrls.isEmpty) {
+        return;
+      }
+      var missingVideo =
+          (player.state.width ?? 0) <= 0 || player.state.track.video.id == 'no';
+      if (!missingVideo) {
+        final native = tryNativePlatform();
+        if (native != null) {
+          try {
+            final voConfigured = await native
+                .getProperty('vo-configured', waitForInitialization: false)
+                .timeout(const Duration(milliseconds: 500));
+            if (voConfigured == 'no') {
+              missingVideo = true;
+            }
+          } catch (_) {}
+        }
+      }
+      if (!missingVideo ||
+          !_isCurrentRequest(request) ||
+          isBackground ||
+          audioOnlyMode.value ||
+          roomOffline.value ||
+          _playback.recovery != null) {
+        return;
+      }
+      _playback.waitingForNetwork = false;
+      await _recoverPlayback(
+        error: '切回前台恢复画面',
+        immediate: true,
+        nativeTerminal: true,
+        forceRecover: true,
+      );
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
@@ -3539,6 +3481,9 @@ ${errorStackTrace ?? ''}''');
       Log.d("进入后台");
       //进入后台，关闭弹幕
       danmakuController?.clear();
+      _foregroundVideoVerifyTimer?.cancel();
+      _foregroundVideoVerifyTimer = null;
+      _backgroundEnteredAt = qualityPolicyClock();
       isBackground = true;
       _liveLagBaseline = null;
       _previousLagSample = null;
@@ -3552,6 +3497,12 @@ ${errorStackTrace ?? ''}''');
       } else {
         _nativePlaybackEvents?.setPaused(true);
         _playback.cancelWatchdogs();
+        if (!hasPlayed.value &&
+            playUrls.isNotEmpty &&
+            liveStatus.value &&
+            !roomOffline.value) {
+          _pendingForegroundRecovery = true;
+        }
       }
       if (!settings.playerAutoPause.value &&
           settings.backgroundAudioOnly.value &&
@@ -3561,9 +3512,7 @@ ${errorStackTrace ?? ''}''');
         _backgroundAudioDowngraded = true;
         unawaited(setVideoTrackEnabled(false));
       }
-      if (settings.backgroundPauseDanmaku.value &&
-          !isInsidePip &&
-          liveStatus.value) {
+      if (!isInsidePip && !_roomClosed && !roomOffline.value) {
         _backgroundDanmakuPaused = true;
         _stopDanmaku();
       }
@@ -3573,10 +3522,16 @@ ${errorStackTrace ?? ''}''');
     if (state == AppLifecycleState.resumed) {
       Log.d("返回前台");
       final wasBackground = isBackground;
+      final backgroundEnteredAt = _backgroundEnteredAt;
+      _backgroundEnteredAt = null;
+      final backgroundDuration = backgroundEnteredAt != null
+          ? qualityPolicyClock().difference(backgroundEnteredAt)
+          : Duration.zero;
       isBackground = false;
       _isBackgroundAudioSession = false;
       _nativePlaybackEvents?.setPaused(false);
       unawaited(_stopAndroidBackgroundPlaybackService());
+      final wasVideoDowngraded = _backgroundAudioDowngraded;
       if (_backgroundAudioDowngraded) {
         _backgroundAudioDowngraded = false;
         if (!audioOnlyMode.value) {
@@ -3585,21 +3540,39 @@ ${errorStackTrace ?? ''}''');
       }
       if (_backgroundDanmakuPaused) {
         _backgroundDanmakuPaused = false;
-        if (liveStatus.value && detail.value != null) {
+        if (liveStatus.value &&
+            detail.value != null &&
+            !roomOffline.value &&
+            !_playback.waitingForNetwork) {
           _reconnectDanmaku();
         }
       }
       if (wasBackground && playUrls.isNotEmpty) {
+        final staleAutoPaused =
+            AppSettingsController.instance.playerAutoPause.value &&
+                backgroundDuration >= const Duration(seconds: 15);
         final shouldRecover = _pendingForegroundRecovery ||
+            staleAutoPaused ||
             (!AppSettingsController.instance.playerAutoPause.value &&
                 (player.state.completed ||
                     (!player.state.playing && !player.state.buffering)));
         _pendingForegroundRecovery = false;
         if (shouldRecover && !_roomClosed && !roomOffline.value) {
           _playback.waitingForNetwork = false;
-          _recoverPlayback(error: '切回前台恢复播放', immediate: true);
+          _recoverPlayback(
+            error: '切回前台恢复播放',
+            immediate: true,
+            nativeTerminal: staleAutoPaused,
+            forceRecover: staleAutoPaused,
+          );
         } else if (player.state.buffering) {
           mediaBuffering(true);
+        } else if (wasVideoDowngraded &&
+            !audioOnlyMode.value &&
+            isMobilePlayback &&
+            !_roomClosed &&
+            !roomOffline.value) {
+          _scheduleForegroundVideoVerify();
         }
       } else {
         _pendingForegroundRecovery = false;
@@ -3659,6 +3632,8 @@ ${errorStackTrace ?? ''}''');
     _playback.cancelWatchdogs();
     _routeSwitchFadeTimer?.cancel();
     _routeSwitchFadeTimer = null;
+    _foregroundVideoVerifyTimer?.cancel();
+    _foregroundVideoVerifyTimer = null;
     super.disposeStream();
   }
 
@@ -3704,7 +3679,6 @@ ${errorStackTrace ?? ''}''');
       _danmakuFilter.resetDeduplication();
       _danmakuThrottle.reset();
       _liveCatchup.reset();
-      _qualityDowngradePolicy.reset();
       _appliedPlaybackRate = 1.0;
       chatWidgetCache.clear();
       unawaited(PlaybackRouteHistory.instance.flushPersistence());

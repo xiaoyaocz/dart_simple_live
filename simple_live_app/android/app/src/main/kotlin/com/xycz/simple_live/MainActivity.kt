@@ -199,14 +199,16 @@ class MainActivity: FlutterActivity() {
                         putExtra(MediaPlaybackForegroundService.EXTRA_TITLE, title)
                         putExtra(MediaPlaybackForegroundService.EXTRA_USER_NAME, userName)
                     }
+                    var started = false
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             startForegroundService(intent)
                         } else {
                             startService(intent)
                         }
+                        started = true
                     } catch (_: Exception) {}
-                    result.success(null)
+                    result.success(started)
                 }
                 "stop" -> {
                     stopBackgroundPlaybackService()

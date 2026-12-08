@@ -161,11 +161,18 @@ class PlayerProfile {
   static String hlsDemuxerLavfO({required bool isHls}) =>
       demuxerLavfO(isHls: isHls);
 
+  /// FFmpeg/libavformat default (5 MB). libmpv enforces probesize >= 32 and
+  /// rejects '0', so non-firstFrame phases and pool resets must use this
+  /// value instead of '0'.
+  static const String defaultDemuxerLavfProbesize = '5000000';
+
   String get demuxerLavfProbesize =>
-      phase == PlayerBufferPhase.firstFrame ? '65536' : '0';
+      phase == PlayerBufferPhase.firstFrame
+          ? '524288'
+          : defaultDemuxerLavfProbesize;
 
   String get demuxerLavfAnalyzeduration =>
-      phase == PlayerBufferPhase.firstFrame ? '0.5' : '0';
+      phase == PlayerBufferPhase.firstFrame ? '1.5' : '0';
 
   Map<String, String> toMpvProperties() => <String, String>{
         'ytdl': 'no',

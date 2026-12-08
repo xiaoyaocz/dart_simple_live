@@ -120,24 +120,32 @@ class PlayerPool {
     _totalDisposed = 0;
   }
 
+  @visibleForTesting
+  static Future<bool> defaultResetEntryForTest(PooledPlayerEntry entry) =>
+      _defaultResetEntry(entry);
+
   static Future<bool> _defaultResetEntry(PooledPlayerEntry entry) async {
     try {
       await entry.player.stop().timeout(const Duration(seconds: 2));
       await entry.player.setRate(1.0).timeout(const Duration(seconds: 1));
       final platform = entry.player.platform;
       if (platform is NativePlayer) {
-        await platform
-            .setProperty('vid', 'auto')
-            .timeout(const Duration(seconds: 1));
-        await platform
-            .setProperty('demuxer-lavf-o', PlayerProfile.baseDemuxerLavfO)
-            .timeout(const Duration(seconds: 1));
-        await platform
-            .setProperty('demuxer-lavf-probesize', '0')
-            .timeout(const Duration(seconds: 1));
-        await platform
-            .setProperty('demuxer-lavf-analyzeduration', '0')
-            .timeout(const Duration(seconds: 1));
+        for (final pair in const <(String, String)>[
+          ('vid', 'auto'),
+          ('aid', 'auto'),
+          ('mute', 'no'),
+          ('pause', 'no'),
+          ('http-header-fields', ''),
+          ('demuxer-lavf-o', PlayerProfile.baseDemuxerLavfO),
+          ('demuxer-lavf-probesize', PlayerProfile.defaultDemuxerLavfProbesize),
+          ('demuxer-lavf-analyzeduration', '0'),
+          ('cache-pause-initial', 'yes'),
+          ('cache-pause-wait', '1.5'),
+        ]) {
+          await platform
+              .setProperty(pair.$1, pair.$2)
+              .timeout(const Duration(seconds: 1));
+        }
       }
       return true;
     } catch (_) {

@@ -14,7 +14,6 @@ import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/player/player_pool.dart';
 import 'package:simple_live_app/modules/live_room/player/player_profile.dart';
 import 'package:simple_live_app/services/danmaku_throttle.dart';
-import 'package:simple_live_app/services/device_capability.dart';
 import 'package:simple_live_app/services/live_catchup_controller.dart';
 import 'package:simple_live_app/services/network_status_service.dart';
 import 'package:simple_live_app/services/playback_diagnostics.dart';
@@ -173,19 +172,17 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
-    DeviceCapability.instance.resetForTest();
     StartupTraceRecorder.instance.clear();
   });
 
   tearDown(() async {
-    DeviceCapability.instance.resetForTest();
     StartupTraceRecorder.instance.clear();
     await PlayerPool.instance.resetForTest();
     Get.reset();
   });
 
   group('P0-2: firstFrame 缓冲档、1.2s 晋升与弱网提前回退', () {
-    testWidgets('首帧前使用 0.3s+no，首帧后 1.2s 升 startup，9s 升 steady',
+    testWidgets('首帧前使用 512KB/1.5s 探测与 0.3s+no，首帧后 1.2s 升 startup，9s 升 steady',
         (tester) async {
       Get.put<AppSettingsController>(_Settings());
       final site = _FakeDouyinSite();
@@ -201,8 +198,8 @@ void main() {
       expect(room.fake.platform.properties['cache-pause-initial'], 'no');
       expect(room.fake.platform.properties['demuxer-lavf-o'],
           PlayerProfile.baseDemuxerLavfO);
-      expect(room.fake.platform.properties['demuxer-lavf-probesize'], '65536');
-      expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '0.5');
+      expect(room.fake.platform.properties['demuxer-lavf-probesize'], '524288');
+      expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '1.5');
 
       room.mediaPosition(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 1100));
@@ -211,11 +208,35 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(room.fake.platform.properties['cache-pause-wait'], '1.5');
       expect(room.fake.platform.properties['cache-pause-initial'], 'yes');
-      expect(room.fake.platform.properties['demuxer-lavf-probesize'], '0');
+      expect(room.fake.platform.properties['demuxer-lavf-probesize'],
+          PlayerProfile.defaultDemuxerLavfProbesize);
       expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '0');
 
       await tester.pump(const Duration(seconds: 9));
       expect(room.fake.platform.properties['cache-pause-wait'], '1.0');
+      room.disposeStream();
+    });
+
+    testWidgets('切备线与断流重连直接使用 startup 稳流参数，跳过 firstFrame 轻探针',
+        (tester) async {
+      Get.put<AppSettingsController>(_Settings());
+      final site = _FakeDouyinSite();
+      final room = _MobileRoom(
+        Site(id: 'douyin', name: '抖音', logo: '', liveSite: site),
+      );
+      room.liveStatus.value = true;
+      room.playUrls.assignAll([
+        'https://cdn1.example/live.flv',
+        'https://cdn2.example/live.flv',
+      ]);
+      room.currentLineIndex = 1;
+
+      await room.setPlayer(preserveLastFrame: true);
+      expect(room.fake.platform.properties['cache-pause-wait'], '1.5');
+      expect(room.fake.platform.properties['cache-pause-initial'], 'yes');
+      expect(room.fake.platform.properties['demuxer-lavf-probesize'],
+          PlayerProfile.defaultDemuxerLavfProbesize);
+      expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '0');
       room.disposeStream();
     });
 
@@ -514,55 +535,15 @@ void main() {
     });
   });
 
-  group('P1-5: DeviceCapability 设备分级与性能模式覆盖', () {
-    test('分类规则、meminfo 解析与性能模式覆盖正确', () {
-      expect(
-        DeviceCapability.parseMemTotalGb('MemTotal:       16384000 kB\n'),
-        closeTo(15.625, 0.01),
-      );
-      expect(
-        DeviceCapability.classify(
-          cpuCores: 8,
-          totalRamGb: 4.0,
-          androidSdkInt: 33,
-        ),
-        DeviceTier.low,
-      );
-      expect(
-        DeviceCapability.classify(
-          cpuCores: 8,
-          totalRamGb: 8.0,
-          androidSdkInt: 33,
-        ),
-        DeviceTier.mid,
-      );
-      expect(
-        DeviceCapability.classify(
-          cpuCores: 8,
-          totalRamGb: 12.0,
-          androidSdkInt: 34,
-        ),
-        DeviceTier.high,
-      );
-
-      DeviceCapability.instance.setTierForTest(DeviceTier.high);
-      expect(DeviceCapability.instance.effectiveTier(performanceMode: 0),
-          DeviceTier.high);
-      expect(DeviceCapability.instance.effectiveTier(performanceMode: 1),
-          DeviceTier.low);
-      expect(DeviceCapability.instance.effectiveTier(performanceMode: 2),
-          DeviceTier.mid);
-    });
-
-    testWidgets('低端档初始画质保守限档，但手选画质仍以用户选择为准', (tester) async {
+  group('P1-5: 移动端默认最高性能配置与手选画质尊重', () {
+    testWidgets('初始默认选中最高可用画质且允许 1.15x 追帧，手选画质仍以用户为准', (tester) async {
       final settings = Get.put<AppSettingsController>(_Settings())
         ..qualityLevel.value = 2
-        ..performanceMode.value = 1; // 流畅档（low tier）
+        ..liveCatchupEnable.value = true;
       final site = _FakeDouyinSite();
       final room = _MobileRoom(
         Site(id: 'douyin', name: '抖音', logo: '', liveSite: site),
       );
-      addTearDown(room.disposeStream);
       room.detail.value = LiveRoomDetail(
         roomId: '610094830592',
         title: 't',
@@ -577,20 +558,85 @@ void main() {
       room.getPlayQualites(0);
       await tester.pump();
 
-      expect(room.currentQuality, 1);
-      expect(room.currentQualityInfo.value, '超清');
-
-      // 用户手选原画 -> 尊重手选
-      settings.preferNativeFrameRate.value = false;
-      room.selectManualQuality(0);
-      await tester.pump();
       expect(room.currentQuality, 0);
       expect(room.currentQualityInfo.value, '原画');
+
+      // 移动端始终启用 1.08x -> 1.15x 追帧，不再因低配分级被抑制
+      room.hasPlayed.value = true;
+      room.fake.state = const PlayerState(
+        playing: true,
+        buffering: false,
+        position: Duration(seconds: 10),
+      );
+      room.playbackSample(const PlaybackSnapshot(
+        sourceFps: 60,
+        cacheSeconds: 6,
+        elapsed: Duration(seconds: 10),
+      ));
+      // 两次温和延迟采样（lag = 10s）进入 1.08x
+      for (final (posSec, elapSec) in [(11, 21), (12, 22)]) {
+        room.fake.state = PlayerState(
+          playing: true,
+          buffering: false,
+          position: Duration(seconds: posSec),
+        );
+        room.playbackSample(PlaybackSnapshot(
+          sourceFps: 60,
+          cacheSeconds: 12,
+          elapsed: Duration(seconds: elapSec),
+        ));
+      }
+      expect(room.fake.rates, contains(1.08));
+      // 两次重度延迟采样（lag = 15s）升级至 1.15x
+      for (final (posSec, elapSec) in [(13, 28), (14, 29)]) {
+        room.fake.state = PlayerState(
+          playing: true,
+          buffering: false,
+          position: Duration(seconds: posSec),
+        );
+        room.playbackSample(PlaybackSnapshot(
+          sourceFps: 60,
+          cacheSeconds: 12,
+          elapsed: Duration(seconds: elapSec),
+        ));
+      }
+      expect(room.fake.rates, contains(1.15));
+
+      // 用户手选超清 -> 尊重手选
+      settings.preferNativeFrameRate.value = false;
+      room.selectManualQuality(1);
+      await tester.pump();
+      expect(room.currentQuality, 1);
+      expect(room.currentQualityInfo.value, '超清');
       room.disposeStream();
     });
   });
 
   group('P1-6: PlayerPool 单槽复用与状态清理', () {
+    test('PlayerPool 默认复位彻底清理轨道、静音、请求头与首帧探测覆盖', () async {
+      final fake = _FakePlayer();
+      final entry = PooledPlayerEntry(
+        player: fake,
+        videoController: _UnusedVideoController(),
+        configKey: 'mobile|64|auto',
+      );
+      final ok = await PlayerPool.defaultResetEntryForTest(entry);
+      expect(ok, isTrue);
+      expect(fake.stops, 1);
+      expect(fake.rates, [1.0]);
+      expect(fake.platform.properties['vid'], 'auto');
+      expect(fake.platform.properties['aid'], 'auto');
+      expect(fake.platform.properties['mute'], 'no');
+      expect(fake.platform.properties['pause'], 'no');
+      expect(fake.platform.properties['http-header-fields'], '');
+      expect(fake.platform.properties['demuxer-lavf-o'],
+          PlayerProfile.baseDemuxerLavfO);
+      expect(fake.platform.properties['demuxer-lavf-probesize'],
+          PlayerProfile.defaultDemuxerLavfProbesize);
+      expect(fake.platform.properties['demuxer-lavf-analyzeduration'], '0');
+      expect(fake.platform.properties['cache-pause-initial'], 'yes');
+      expect(fake.platform.properties['cache-pause-wait'], '1.5');
+    });
     test('连续进退房间 20 次仅创建 1 次，复用 19 次，配置变更与低内存自动淘汰',
         () async {
       var created = 0;
@@ -710,6 +756,54 @@ void main() {
       expect(weak.cachePauseWait, '1.5');
       expect(weak.demuxerMaxBytes, 16 * 1024 * 1024);
     });
+
+    testWidgets('弱网下抖音移动端保留全部备用线路并优先把异构协议提到第二条', (tester) async {
+      Get.put<AppSettingsController>(_Settings())
+        ..streamRouteProbeEnable.value = false
+        ..qualityLevel.value = 2;
+      final net = Get.put(NetworkStatusService());
+      net.handleResultsForTest([ConnectivityResult.wifi]);
+      net.recordProbeRtt(const Duration(milliseconds: 450));
+
+      final site = _FakeDouyinSite()
+        ..nextQualities = [
+          LivePlayQuality(
+            quality: '原画',
+            sort: 5,
+            data: <String>[
+              'https://cdn1.example/a.flv',
+              'https://cdn2.example/b.flv',
+              'https://cdn3.example/c.m3u8',
+            ],
+          ),
+        ];
+      final room = _MobileRoom(
+        Site(id: 'douyin', name: '抖音', logo: '', liveSite: site),
+      );
+      room.detail.value = LiveRoomDetail(
+        roomId: '610094830592',
+        title: 't',
+        cover: '',
+        userName: 'u',
+        userAvatar: '',
+        online: 1,
+        status: true,
+        url: '',
+      );
+      room.liveStatus.value = true;
+      room.qualites.assignAll(site.nextQualities);
+      room.currentQuality = 0;
+
+      room.getPlayUrl();
+      await tester.pump();
+      expect(room.playUrls.length, 3);
+      expect(room.playUrls, [
+        'https://cdn1.example/a.flv',
+        'https://cdn3.example/c.m3u8',
+        'https://cdn2.example/b.flv',
+      ]);
+      room.disposeStream();
+    });
   });
 
   group('P2-2 & P2-3: 首帧封面占位与 StartupTrace 结构化诊断', () {
@@ -742,8 +836,6 @@ void main() {
           siteId: 'douyin',
           roomId: '$i',
           networkClass: 'wifi',
-          deviceTier: 'high',
-          performanceMode: 0,
           usedPlayerPool: i > 0,
         );
         session.setDetailMetadata(

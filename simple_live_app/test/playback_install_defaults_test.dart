@@ -28,13 +28,10 @@ void main() {
     expect(settings.preferNativeFrameRate.value, isFalse);
     expect(settings.windowsSuperResolution.value, isTrue);
     expect(settings.webDavWifiOnly.value, isFalse);
-    expect(settings.backgroundPauseDanmaku.value, isTrue);
     expect(settings.autoRotateFullScreen.value, isFalse);
-    expect(settings.weakNetworkAutoDowngrade.value, isFalse);
-    expect(settings.performanceMode.value, 0);
   });
 
-  test('升级保留弹幕偏好，播放按源码中的自动策略执行', () async {
+  test('升级保留弹幕偏好，播放按源码中的自动策略执行并忽略已废弃移动端开关', () async {
     final storage = LocalStorageService.instance;
     await storage.setValue(LocalStorageService.kDanmuEnable, true);
     await storage.setValue(LocalStorageService.kQualityLevel, 0);
@@ -50,6 +47,9 @@ void main() {
       LocalStorageService.kStreamRouteProbeEnable: false,
       LocalStorageService.kBackgroundAudioOnly: false,
       LocalStorageService.kPlayerForceHttps: true,
+      'PerformanceMode': 1,
+      'BackgroundPauseDanmaku': false,
+      'WeakNetworkAutoDowngrade': true,
     });
     final settings = Get.put(AppSettingsController());
     expect(settings.danmuEnable.value, isTrue);
@@ -64,21 +64,11 @@ void main() {
     expect(settings.streamRouteProbeEnable.value, isTrue);
     expect(settings.backgroundAudioOnly.value, isTrue);
     expect(settings.playerForceHttps.value, isFalse);
-    expect(settings.weakNetworkAutoDowngrade.value, isFalse);
     expect(storage.settingsBox.get(LocalStorageService.kQualityLevel), 0);
 
     settings.setWindowsSuperResolution(false);
     expect(storage.getValue(LocalStorageService.kWindowsSuperResolution, true),
         isFalse);
-
-    settings.setWeakNetworkAutoDowngrade(true);
-    expect(
-      storage.getValue(LocalStorageService.kWeakNetworkAutoDowngrade, false),
-      isTrue,
-    );
-
-    settings.setPerformanceMode(1);
-    expect(storage.getValue(LocalStorageService.kPerformanceMode, 0), 1);
   });
 
   test('手机加载电脑导入配置继续使用自动驱动与64MB缓冲，不改写原存储', () async {

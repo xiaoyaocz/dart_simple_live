@@ -14,7 +14,6 @@ import 'package:simple_live_app/modules/live_room/playback_session.dart';
 import 'package:simple_live_app/modules/live_room/player/player_pool.dart';
 import 'package:simple_live_app/modules/live_room/player/player_profile.dart';
 import 'package:simple_live_app/modules/live_room/player/windows_video_quality.dart';
-import 'package:simple_live_app/services/adaptive_quality_downgrade_policy.dart';
 import 'package:simple_live_app/services/network_status_service.dart';
 import 'package:simple_live_app/services/playback_diagnostics.dart';
 import 'package:simple_live_app/services/windows_shader_assets.dart';
@@ -305,8 +304,8 @@ void main() {
       await room.setPlayer();
       expect(room.fake.platform.properties['demuxer-lavf-o'],
           '${PlayerProfile.baseDemuxerLavfO},live_start_index=-2');
-      expect(room.fake.platform.properties['demuxer-lavf-probesize'], '65536');
-      expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '0.5');
+      expect(room.fake.platform.properties['demuxer-lavf-probesize'], '524288');
+      expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '1.5');
       expect(room.fake.platform.properties['cache-pause-wait'], '0.3');
       expect(room.fake.platform.properties['cache-pause-initial'], 'no');
 
@@ -314,7 +313,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1200));
       expect(room.fake.platform.properties['cache-pause-wait'], '1.5');
       expect(room.fake.platform.properties['cache-pause-initial'], 'yes');
-      expect(room.fake.platform.properties['demuxer-lavf-probesize'], '0');
+      expect(room.fake.platform.properties['demuxer-lavf-probesize'],
+          PlayerProfile.defaultDemuxerLavfProbesize);
       expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '0');
 
       await tester.pump(const Duration(seconds: 8));
@@ -326,10 +326,11 @@ void main() {
       await tester.pump();
       expect(room.fake.platform.properties['demuxer-lavf-o'],
           PlayerProfile.baseDemuxerLavfO);
-      expect(room.fake.platform.properties['demuxer-lavf-probesize'], '65536');
-      expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '0.5');
-      expect(room.fake.platform.properties['cache-pause-wait'], '0.3');
-      expect(room.fake.platform.properties['cache-pause-initial'], 'no');
+      expect(room.fake.platform.properties['demuxer-lavf-probesize'],
+          PlayerProfile.defaultDemuxerLavfProbesize);
+      expect(room.fake.platform.properties['demuxer-lavf-analyzeduration'], '0');
+      expect(room.fake.platform.properties['cache-pause-wait'], '1.5');
+      expect(room.fake.platform.properties['cache-pause-initial'], 'yes');
 
       room.disposeStream();
     });
@@ -675,73 +676,11 @@ void main() {
     });
   });
 
-  group('P2-2: 可选弱网自动降档（默认关闭）', () {
-    test('AdaptiveQualityDowngradePolicy 默认关闭不触发；开启后按冷却与回升策略工作', () {
-      final policy = AdaptiveQualityDowngradePolicy();
-      var now = DateTime(2026, 12, 5, 12, 0);
-      policy.recordRebuffer(const Duration(seconds: 3), now);
-      policy.recordCacheSample(0.8, now.add(const Duration(seconds: 5)));
-      policy.recordRebuffer(
-          const Duration(seconds: 4), now.add(const Duration(seconds: 10)));
-
-      // 关闭时不降档
-      final disabledDecision = policy.evaluate(
-        enabled: false,
-        currentIndex: 0,
-        availableQualities: const [true, true, true],
-        now: now.add(const Duration(seconds: 10)),
-      );
-      expect(disabledDecision.action, AdaptiveQualityAction.none);
-
-      // 开启后仅降 1 档且跳过不可用档位
-      final down1 = policy.evaluate(
-        enabled: true,
-        currentIndex: 0,
-        availableQualities: const [true, false, true, true],
-        now: now.add(const Duration(seconds: 11)),
-      );
-      expect(down1.action, AdaptiveQualityAction.downgrade);
-      expect(down1.targetIndex, 2);
-      expect(down1.originalIndex, 0);
-
-      // 10 分钟冷却期内不连续降档
-      now = now.add(const Duration(minutes: 2));
-      policy.recordRebuffer(const Duration(seconds: 3), now);
-      policy.recordCacheSample(0.9, now.add(const Duration(seconds: 2)));
-      policy.recordRebuffer(
-          const Duration(seconds: 3), now.add(const Duration(seconds: 5)));
-      final blocked = policy.evaluate(
-        enabled: true,
-        currentIndex: 2,
-        availableQualities: const [true, false, true, true],
-        now: now.add(const Duration(seconds: 6)),
-      );
-      expect(blocked.action, AdaptiveQualityAction.none);
-
-      // 连续 3 分钟无再缓冲且 cache > 4s 回升至原画质
-      policy.recordCacheSample(5.2, now.add(const Duration(seconds: 10)));
-      final tooEarly = policy.evaluate(
-        enabled: true,
-        currentIndex: 2,
-        availableQualities: const [true, false, true, true],
-        now: now.add(const Duration(minutes: 2, seconds: 59)),
-      );
-      expect(tooEarly.action, AdaptiveQualityAction.none);
-
-      final up = policy.evaluate(
-        enabled: true,
-        currentIndex: 2,
-        availableQualities: const [true, false, true, true],
-        now: now.add(const Duration(minutes: 3, seconds: 11)),
-      );
-      expect(up.action, AdaptiveQualityAction.upgrade);
-      expect(up.targetIndex, 0);
-    });
-
-    testWidgets('LiveRoomController 触发弱网降档并支持“恢复原画质”', (tester) async {
-      final settings = Get.put<AppSettingsController>(_TestSettings());
+  group('P2-2: 弱网不自动降清晰度，保留手动画质切换', () {
+    testWidgets('弱网连续卡顿与低缓存不擅自降低用户所选清晰度，手选切换正常生效',
+        (tester) async {
+      Get.put<AppSettingsController>(_TestSettings());
       addTearDown(Get.reset);
-      settings.weakNetworkAutoDowngrade.value = true;
       var fakeNow = DateTime(2026, 12, 5, 18, 0);
       final room = _TestRoom(
         Site(id: 'huya', name: '虎牙', logo: '', liveSite: _TestSite()),
@@ -762,10 +701,10 @@ void main() {
         sourceFps: 60,
         voDrops: 0,
         decoderDrops: 0,
-        cacheSeconds: 0.9,
+        cacheSeconds: 0.5,
         elapsed: Duration(seconds: 1),
       ));
-      for (var i = 0; i < 2; i++) {
+      for (var i = 0; i < 4; i++) {
         room.fake.state = PlayerState(
           playing: true,
           buffering: true,
@@ -783,15 +722,15 @@ void main() {
         fakeNow = fakeNow.add(const Duration(seconds: 2));
       }
       await tester.pump();
-      expect(room.currentQuality, 1);
-      expect(room.canRestoreOriginalQuality, isTrue);
-      expect(room.messages.last.message, contains('弱网波动，已自动降至「超清」'));
-      expect((room.messages.last.data as Map)['action'], 'restore_quality');
-
-      room.restoreOriginalQuality();
-      await tester.pump();
       expect(room.currentQuality, 0);
-      expect(room.canRestoreOriginalQuality, isFalse);
+      expect(
+        room.messages.any((m) => m.message.contains('弱网波动')),
+        isFalse,
+      );
+
+      room.selectManualQuality(1);
+      await tester.pump();
+      expect(room.currentQuality, 1);
 
       room.disposeStream();
     });

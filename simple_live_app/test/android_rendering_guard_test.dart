@@ -50,4 +50,18 @@ void main() {
     expect(realPlayer, contains('Isolate.run'));
     expect(realPlayer, isNot(contains('static final Lock lock')));
   });
+
+  test('Android background service guards startForeground and cleans up on task removal',
+      () {
+    final service = File(
+      'android/app/src/main/kotlin/com/xycz/simple_live/MediaPlaybackForegroundService.kt',
+    ).readAsStringSync();
+    final mainActivity = File(
+      'android/app/src/main/kotlin/com/xycz/simple_live/MainActivity.kt',
+    ).readAsStringSync();
+    expect(service, contains('override fun onTaskRemoved'));
+    expect(service, contains('catch (_: Exception)'));
+    expect(mainActivity, contains('var started = false'));
+    expect(mainActivity, contains('result.success(started)'));
+  });
 }

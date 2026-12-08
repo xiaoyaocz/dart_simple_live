@@ -40,7 +40,6 @@ class ChatPanelPalette {
     required this.nickname,
     required this.body,
     required this.systemNotice,
-    required this.actionLink,
     required this.selfBubbleFill,
     required this.selfAccent,
     required this.tabSelected,
@@ -57,7 +56,6 @@ class ChatPanelPalette {
   final Color nickname;
   final Color body;
   final Color systemNotice;
-  final Color actionLink;
   final Color selfBubbleFill;
   final Color selfAccent;
   final Color tabSelected;
@@ -74,7 +72,6 @@ class ChatPanelPalette {
     nickname: Color(0xFF8CC5FA),
     body: Color(0xFFF1F5F9),
     systemNotice: Color(0xFFA3B3C6),
-    actionLink: Color(0xFF66B8FF),
     selfBubbleFill: Color(0xFF1C3530),
     selfAccent: Color(0xFF9EE0D2),
     tabSelected: Color(0xFF7CC4FA),
@@ -92,7 +89,6 @@ class ChatPanelPalette {
     nickname: Color(0xFF325277),
     body: Color(0xFF222831),
     systemNotice: Color(0xFF48515D),
-    actionLink: AppColors.lightAccent,
     selfBubbleFill: AppColors.lightSelected,
     selfAccent: Color(0xFF2B486B),
     tabSelected: AppColors.lightAccent,

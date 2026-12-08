@@ -291,38 +291,40 @@ class LiveRoomPage extends StatelessWidget {
   }
 
   Widget buildMediaPlayer() {
-    var boxFit = BoxFit.contain;
-    double? aspectRatio;
-    if (AppSettingsController.instance.scaleMode.value == 0) {
-      boxFit = BoxFit.contain;
-    } else if (AppSettingsController.instance.scaleMode.value == 1) {
-      boxFit = BoxFit.fill;
-    } else if (AppSettingsController.instance.scaleMode.value == 2) {
-      boxFit = BoxFit.cover;
-    } else if (AppSettingsController.instance.scaleMode.value == 3) {
-      boxFit = BoxFit.contain;
-      aspectRatio = 16 / 9;
-    } else if (AppSettingsController.instance.scaleMode.value == 4) {
-      boxFit = BoxFit.contain;
-      aspectRatio = 4 / 3;
-    }
-    Widget buildVideoWidget() => Video(
-          key: controller.globalPlayerKey,
-          controller: controller.videoController,
-          pauseUponEnteringBackgroundMode:
-              AppSettingsController.instance.playerAutoPause.value,
-          resumeUponEnteringForegroundMode:
-              AppSettingsController.instance.playerAutoPause.value,
-          controls: (state) {
-            return playerControls(state, controller);
-          },
-          aspectRatio: aspectRatio,
-          fit: boxFit,
-          // 移动端外部纹理不能用 mipmap 采样，否则 Impeller 会整屏花屏。
-          filterQuality: videoTextureFilterQuality(),
-          // 自己实现
-          wakelock: false,
-        );
+    Widget buildVideoWidget() => Obx(() {
+          var boxFit = BoxFit.contain;
+          double? aspectRatio;
+          final scaleMode = AppSettingsController.instance.scaleMode.value;
+          if (scaleMode == 0) {
+            boxFit = BoxFit.contain;
+          } else if (scaleMode == 1) {
+            boxFit = BoxFit.fill;
+          } else if (scaleMode == 2) {
+            boxFit = BoxFit.cover;
+          } else if (scaleMode == 3) {
+            boxFit = BoxFit.contain;
+            aspectRatio = 16 / 9;
+          } else if (scaleMode == 4) {
+            boxFit = BoxFit.contain;
+            aspectRatio = 4 / 3;
+          }
+          final autoPause = AppSettingsController.instance.playerAutoPause.value;
+          return Video(
+            key: controller.globalPlayerKey,
+            controller: controller.videoController,
+            pauseUponEnteringBackgroundMode: autoPause,
+            resumeUponEnteringForegroundMode: autoPause,
+            controls: (state) {
+              return playerControls(state, controller);
+            },
+            aspectRatio: aspectRatio,
+            fit: boxFit,
+            // 移动端外部纹理不能用 mipmap 采样，否则 Impeller 会整屏花屏。
+            filterQuality: videoTextureFilterQuality(),
+            // 自己实现
+            wakelock: false,
+          );
+        });
     final video = Stack(
       children: [
         Obx(
@@ -1004,35 +1006,6 @@ class LiveRoomPage extends StatelessWidget {
     final palette = ChatPanelPalette.fromDark(isDark);
     if (message.userName == 'LiveSysMessage') {
       final sysStyle = palette.systemStyle(fontSize);
-      final data = message.data;
-      if (data is Map &&
-          data['action'] == 'restore_quality' &&
-          controller.canRestoreOriginalQuality) {
-        return Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 6,
-          children: [
-            Text(message.message, style: sysStyle),
-            InkWell(
-              onTap: controller.restoreOriginalQuality,
-              borderRadius: BorderRadius.circular(4),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Text(
-                  '恢复原画质',
-                  style: TextStyle(
-                    fontSize: fontSize,
-                    color: palette.actionLink,
-                    fontWeight: FontWeight.w600,
-                    height: 1.45,
-                    decoration: TextDecoration.underline,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      }
       return Text(
         message.message,
         style: sysStyle,

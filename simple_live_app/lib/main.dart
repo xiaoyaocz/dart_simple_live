@@ -33,7 +33,6 @@ import 'package:simple_live_app/modules/other/debug_log_page.dart';
 import 'package:simple_live_app/routes/app_pages.dart';
 import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
-import 'package:simple_live_app/services/device_capability.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
@@ -197,7 +196,6 @@ Future initServices() async {
   Get.put(WebDavAutoSyncService());
 
   Get.put(FollowService());
-  unawaited(DeviceCapability.instance.probe());
 
   initCoreLog();
 }
@@ -317,6 +315,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void didChangePlatformBrightness() {
     if (Platform.isWindows) Get.find<WindowAppearanceController>().apply();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.detached) {
+      unawaited(PlayerPool.instance.clear());
+    }
   }
 
   @override

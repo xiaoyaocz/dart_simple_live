@@ -76,6 +76,12 @@ mixin PlayerMixin {
   VideoController? _fallbackVideoController;
   bool _reusedPooledPlayer = false;
   bool get usedPooledPlayer => _reusedPooledPlayer;
+  bool _videoTrackDisabled = false;
+  bool get isVideoTrackDisabled => _videoTrackDisabled;
+  bool _poolEntryTainted = false;
+  void markPoolEntryTainted() {
+    _poolEntryTainted = true;
+  }
   NetworkClass get currentNetworkClass => NetworkClass.wifi;
 
   bool get _usePlayerPool =>
@@ -429,6 +435,7 @@ mixin PlayerMixin {
       if (platform is NativePlayer) {
         await platform.setProperty('vid', enabled ? 'auto' : 'no');
       }
+      _videoTrackDisabled = !enabled;
     } catch (e) {
       Log.d('切换视频轨道状态失败：$e');
     }
@@ -866,9 +873,10 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     _changingFullScreen = true;
     try {
       if (Platform.isAndroid || Platform.isIOS) {
-        //全屏
-        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
-            overlays: []);
+        // 全屏使用粘性沉浸模式，边缘滑出系统栏后自动收回，避免顶栏/导航栏常驻遮挡画面。
+        await SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.immersiveSticky,
+        );
         if (!isVertical.value) {
           //横屏
           await setLandscapeOrientation();
@@ -1851,7 +1859,7 @@ class PlayerController extends BaseController
         if (poolEntry != null) {
           await PlayerPool.instance.release(
             poolEntry,
-            allowPool: _usePlayerPool,
+            allowPool: _usePlayerPool && !_poolEntryTainted,
           );
         } else {
           await player.dispose();

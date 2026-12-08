@@ -11,8 +11,6 @@ class StartupTraceRecord {
     required this.roomId,
     required this.startedAt,
     required this.networkClass,
-    required this.deviceTier,
-    required this.performanceMode,
     required this.usedPlayerPool,
     required this.detailSource,
     required this.hardwareDecoder,
@@ -28,8 +26,6 @@ class StartupTraceRecord {
   final String roomId;
   final DateTime startedAt;
   final String networkClass;
-  final String deviceTier;
-  final int performanceMode;
   final bool usedPlayerPool;
   final String detailSource;
   final String hardwareDecoder;
@@ -48,8 +44,6 @@ class StartupTraceRecord {
         'roomId': roomId,
         'startedAt': startedAt.toIso8601String(),
         'networkClass': networkClass,
-        'deviceTier': deviceTier,
-        'performanceMode': performanceMode,
         'usedPlayerPool': usedPlayerPool,
         'detailSource': detailSource,
         'hardwareDecoder': hardwareDecoder,
@@ -76,7 +70,7 @@ class StartupTraceRecord {
           '${detailHtmlMs != null ? '/HTML ${detailHtmlMs}ms' : ''}'
           '${signMs != null && signMs! > 0 ? '/Sign ${signMs}ms' : ''}'
           '${detailApiMs != null ? ')' : ''}',
-      '网络: $networkClass · 分级: $deviceTier(mode=$performanceMode) · 复用池: ${usedPlayerPool ? '是' : '否'} · 硬解: $hw',
+      '网络: $networkClass · 复用池: ${usedPlayerPool ? '是' : '否'} · 硬解: $hw',
       if (stages.isNotEmpty) '阶段耗时: $stages',
       if (total != null) '总耗时: ${total}ms',
       if (error != null) '异常: $error',
@@ -92,14 +86,10 @@ class StartupTraceSession {
     required this.roomId,
     required DateTime origin,
     required String networkClass,
-    required String deviceTier,
-    required int performanceMode,
     required bool usedPlayerPool,
     bool hasClickOrigin = false,
   })  : _startedAt = origin,
         _networkClass = networkClass,
-        _deviceTier = deviceTier,
-        _performanceMode = performanceMode,
         _usedPlayerPool = usedPlayerPool {
     _watch.start();
     if (hasClickOrigin) {
@@ -119,8 +109,6 @@ class StartupTraceSession {
   final Map<String, int> _marksMs = <String, int>{};
 
   String _networkClass;
-  String _deviceTier;
-  int _performanceMode;
   bool _usedPlayerPool;
   String _detailSource = 'pending';
   String _hardwareDecoder = '';
@@ -152,13 +140,9 @@ class StartupTraceSession {
 
   void setEnvironment({
     String? networkClass,
-    String? deviceTier,
-    int? performanceMode,
     bool? usedPlayerPool,
   }) {
     if (networkClass != null) _networkClass = networkClass;
-    if (deviceTier != null) _deviceTier = deviceTier;
-    if (performanceMode != null) _performanceMode = performanceMode;
     if (usedPlayerPool != null) _usedPlayerPool = usedPlayerPool;
     _commit();
   }
@@ -199,8 +183,6 @@ class StartupTraceSession {
       roomId: roomId,
       startedAt: _startedAt,
       networkClass: _networkClass,
-      deviceTier: _deviceTier,
-      performanceMode: _performanceMode,
       usedPlayerPool: _usedPlayerPool,
       detailSource: _detailSource,
       hardwareDecoder: _hardwareDecoder,
@@ -250,8 +232,6 @@ class StartupTraceRecorder {
     required String siteId,
     required String roomId,
     required String networkClass,
-    required String deviceTier,
-    required int performanceMode,
     bool usedPlayerPool = false,
   }) {
     var origin = _now();
@@ -274,8 +254,6 @@ class StartupTraceRecorder {
       roomId: roomId,
       origin: origin,
       networkClass: networkClass,
-      deviceTier: deviceTier,
-      performanceMode: performanceMode,
       usedPlayerPool: usedPlayerPool,
       hasClickOrigin: hasClickOrigin,
     );
@@ -289,16 +267,12 @@ class StartupTraceRecorder {
     required String siteId,
     required String roomId,
     required String networkClass,
-    required String deviceTier,
-    required int performanceMode,
     bool usedPlayerPool = false,
   }) {
     final session = startSession(
       siteId: siteId,
       roomId: roomId,
       networkClass: networkClass,
-      deviceTier: deviceTier,
-      performanceMode: performanceMode,
       usedPlayerPool: usedPlayerPool,
     );
     _lastSession = session;

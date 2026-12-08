@@ -46,10 +46,53 @@ class _Player implements Player {
   }
 
   @override
+  Future<void> stop() async {}
+  @override
   PlatformPlayer? get platform => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TrackingDanmaku extends LiveDanmaku {
+  _TrackingDanmaku(this.onStart, this.onStop);
+  final VoidCallback onStart;
+  final VoidCallback onStop;
+  @override
+  int heartbeatTime = 10000;
+  @override
+  Future start(dynamic args) async {
+    onStart();
+  }
+
+  @override
+  Future stop() async {
+    onStop();
+  }
+}
+
+class _DanmakuTrackingHuya extends _Huya {
+  int danmakuStarts = 0;
+  int danmakuStops = 0;
+  @override
+  Future<LiveRoomDetail> getRoomDetail({required String roomId}) async =>
+      _liveDetail(
+        data: HuyaDanmakuArgs(ayyuid: 1, topSid: 1, subSid: 1),
+      );
+
+  @override
+  LiveDanmaku getDanmaku() => _TrackingDanmaku(
+        () => danmakuStarts++,
+        () => danmakuStops++,
+      );
+}
+
+class _AndroidRoom extends _Room {
+  _AndroidRoom({super.source});
+  @override
+  bool get isWindowsPlayback => false;
+  @override
+  bool get isAndroidPlayback => true;
 }
 
 class _Streams implements PlayerStream {
@@ -992,7 +1035,6 @@ void main() {
   testWidgets('后台听播会话断流可后台恢复，后台自动暂停流断流则在回前台立即恢复',
       (tester) async {
     final settings = Get.find<AppSettingsController>();
-    settings.backgroundPauseDanmaku.value = false;
     final huyaSource = Site(id: 'huya', name: '虎牙', logo: '', liveSite: _Huya());
     // 1. 已开播且不自动暂停 -> 后台听播会话，允许后台断流恢复
     settings.playerAutoPause.value = false;
@@ -1027,6 +1069,111 @@ void main() {
     expect(roomPaused.fake.opens, 1);
     roomAudio.disposeStream();
     roomPaused.disposeStream();
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('进入后台固定暂停弹幕连接且不影响后台播放，回前台自动重连弹幕', (tester) async {
+    final settings = Get.find<AppSettingsController>();
+    settings.playerAutoPause.value = false;
+    final tracker = _DanmakuTrackingHuya();
+    final room = _AndroidRoom(
+      source: Site(id: 'huya', name: '虎牙', logo: '', liveSite: tracker),
+    );
+    room.detail.value = _liveDetail()
+        .copyWith(danmakuData: HuyaDanmakuArgs(ayyuid: 1, topSid: 1, subSid: 1));
+    room.liveStatus.value = true;
+    room.hasPlayed.value = true;
+    room.playUrls.add('https://first/live.flv');
+    room.currentLineIndex = 0;
+
+    room.didChangeAppLifecycleState(AppLifecycleState.paused);
+    await tester.pump();
+    expect(tracker.danmakuStops, 1);
+    expect(room.fake.opens, 0);
+
+    room.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(tracker.danmakuStarts, 1);
+    room.disposeStream();
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('起播未出进度时切后台再回前台自动恢复，长时间后台自动暂停后回前台自动重连',
+      (tester) async {
+    final settings = Get.find<AppSettingsController>();
+    final source = Site(id: 'huya', name: '虎牙', logo: '', liveSite: _Huya());
+
+    // 1. 起播阶段（hasPlayed == false）切后台，返回前台应立即恢复开流
+    settings.playerAutoPause.value = false;
+    final midStartup = _AndroidRoom(source: source);
+    midStartup.detail.value = _liveDetail();
+    midStartup.liveStatus.value = true;
+    midStartup.hasPlayed.value = false;
+    midStartup.playUrls.addAll(['https://first/live.flv', 'https://next/live.flv']);
+    midStartup.currentLineIndex = 0;
+    midStartup.didChangeAppLifecycleState(AppLifecycleState.paused);
+    midStartup.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(midStartup.fake.opens, 1);
+    midStartup.disposeStream();
+
+    // 2. 开启后台自动暂停且后台停留 >= 15s，返回前台自动重连避免旧长连接僵死
+    var fakeNow = DateTime(2026, 12, 8, 22, 0);
+    settings.playerAutoPause.value = true;
+    final longPause = _AndroidRoom(source: source)
+      ..qualityPolicyClock = () => fakeNow;
+    longPause.detail.value = _liveDetail();
+    longPause.liveStatus.value = true;
+    longPause.hasPlayed.value = true;
+    longPause.playUrls.addAll(['https://first/live.flv', 'https://next/live.flv']);
+    longPause.currentLineIndex = 0;
+    longPause.fake.state = const PlayerState(playing: true, buffering: false);
+    longPause.didChangeAppLifecycleState(AppLifecycleState.paused);
+    fakeNow = fakeNow.add(const Duration(seconds: 20));
+    longPause.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(longPause.fake.opens, 1);
+    longPause.disposeStream();
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('Android 后台纯音频退回前台若 2.5s 内画面未恢复则自动触发重连，切房重置状态',
+      (tester) async {
+    final settings = Get.find<AppSettingsController>();
+    settings.playerAutoPause.value = false;
+    settings.backgroundAudioOnly.value = true;
+    final source = Site(id: 'huya', name: '虎牙', logo: '', liveSite: _Huya());
+    final room = _AndroidRoom(source: source);
+    room.detail.value = _liveDetail();
+    room.liveStatus.value = true;
+    room.hasPlayed.value = true;
+    room.playUrls.addAll(['https://first/live.flv', 'https://next/live.flv']);
+    room.currentLineIndex = 0;
+    room.fake.state = PlayerState(
+      playing: true,
+      buffering: false,
+      track: Track(video: VideoTrack.no()),
+    );
+
+    room.didChangeAppLifecycleState(AppLifecycleState.paused);
+    expect(room.isVideoTrackDisabled, isTrue);
+
+    // 模拟重回前台后播放器保持播放态但视频轨尚未恢复（width == null & VideoTrack.no）
+    room.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 2));
+    expect(room.fake.opens, 0);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(room.fake.opens, 1);
+
+    // 切房重置应清理视频轨禁用状态
+    await room.setVideoTrackEnabled(false);
+    expect(room.isVideoTrackDisabled, isTrue);
+    room.resetRoom(Site(id: 'huya', name: '虎牙', logo: '', liveSite: _Huya()), '2');
+    await tester.pump();
+    expect(room.isVideoTrackDisabled, isFalse);
+    room.disposeStream();
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('断流重连和手动切线时保留已首帧渲染标记，避免封面或黑屏闪回', (tester) async {

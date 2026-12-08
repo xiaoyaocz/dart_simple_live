@@ -141,15 +141,8 @@ class AppSettingsController extends GetxController {
     windowsSuperResolution.value = LocalStorageService.instance
         .getValue(LocalStorageService.kWindowsSuperResolution, true);
 
-    backgroundPauseDanmaku.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kBackgroundPauseDanmaku, true);
     autoRotateFullScreen.value = LocalStorageService.instance
         .getValue(LocalStorageService.kAutoRotateFullScreen, false);
-    weakNetworkAutoDowngrade.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kWeakNetworkAutoDowngrade, false);
-    performanceMode.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kPerformanceMode, 0)
-        .clamp(0, 3);
 
     initSiteSort();
     initHomeSort();
@@ -457,35 +450,11 @@ class AppSettingsController extends GetxController {
         .setValue(LocalStorageService.kWebDAVWifiOnly, e);
   }
 
-  var backgroundPauseDanmaku = true.obs;
-  void setBackgroundPauseDanmaku(bool e) {
-    backgroundPauseDanmaku.value = e;
-    LocalStorageService.instance
-        .setValue(LocalStorageService.kBackgroundPauseDanmaku, e);
-  }
-
   var autoRotateFullScreen = false.obs;
   void setAutoRotateFullScreen(bool e) {
     autoRotateFullScreen.value = e;
     LocalStorageService.instance
         .setValue(LocalStorageService.kAutoRotateFullScreen, e);
-  }
-
-  /// 移动端弱网自动降档（默认关闭，显式开启）
-  var weakNetworkAutoDowngrade = false.obs;
-  void setWeakNetworkAutoDowngrade(bool e) {
-    weakNetworkAutoDowngrade.value = e;
-    LocalStorageService.instance
-        .setValue(LocalStorageService.kWeakNetworkAutoDowngrade, e);
-  }
-
-  /// 移动端性能模式：0=自动，1=流畅，2=均衡，3=极致
-  var performanceMode = 0.obs;
-  void setPerformanceMode(int e) {
-    final clamped = e.clamp(0, 3);
-    performanceMode.value = clamped;
-    LocalStorageService.instance
-        .setValue(LocalStorageService.kPerformanceMode, clamped);
   }
 
   void setScaleMode(int value) {

@@ -92,6 +92,17 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                     },
                   ),
                 ),
+                if (showMobileSettings) ...[
+                  AppStyle.divider,
+                  Obx(
+                    () => SettingsSwitch(
+                      title: "重力感应自动横竖屏",
+                      subtitle: "横屏握持自动进入全屏，竖屏握持自动退出；遵循系统自动旋转开关",
+                      value: controller.autoRotateFullScreen.value,
+                      onChanged: controller.setAutoRotateFullScreen,
+                    ),
+                  ),
+                ],
                 AppStyle.divider,
                 Obx(
                   () => Visibility(
@@ -183,63 +194,6 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                       subtitle: "1080p 放大到 2K/4K 时锐化细节；独显推荐，低配或想省电可关闭",
                       value: controller.windowsSuperResolution.value,
                       onChanged: controller.setWindowsSuperResolution,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (showMobileSettings) ...[
-            Padding(
-              padding: AppStyle.edgeInsetsA12.copyWith(top: 24),
-              child: Text(
-                "移动端体验与省电",
-                style: Get.textTheme.titleSmall,
-              ),
-            ),
-            SettingsCard(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Obx(
-                    () => SettingsMenu<int>(
-                      title: "性能模式",
-                      subtitle: "按设备性能调整默认起步画质、同屏弹幕与追帧上限；手选画质仍以手动为准",
-                      value: controller.performanceMode.value,
-                      valueMap: const {
-                        0: "自动",
-                        1: "流畅",
-                        2: "均衡",
-                        3: "极致",
-                      },
-                      onChanged: controller.setPerformanceMode,
-                    ),
-                  ),
-                  AppStyle.divider,
-                  Obx(
-                    () => SettingsSwitch(
-                      title: "后台听播暂停弹幕连接",
-                      subtitle: "应用切到后台时暂停弹幕 WebSocket，返回前台自动重连，降低后台耗电与流量",
-                      value: controller.backgroundPauseDanmaku.value,
-                      onChanged: controller.setBackgroundPauseDanmaku,
-                    ),
-                  ),
-                  AppStyle.divider,
-                  Obx(
-                    () => SettingsSwitch(
-                      title: "重力感应自动横竖屏",
-                      subtitle: "横屏握持自动进入全屏，竖屏握持自动退出；遵循系统自动旋转开关",
-                      value: controller.autoRotateFullScreen.value,
-                      onChanged: controller.setAutoRotateFullScreen,
-                    ),
-                  ),
-                  AppStyle.divider,
-                  Obx(
-                    () => SettingsSwitch(
-                      title: "弱网自动降档",
-                      subtitle: "默认关闭；弱网连续卡顿时自动下调一档清晰度，网络稳定后自动恢复",
-                      value: controller.weakNetworkAutoDowngrade.value,
-                      onChanged: controller.setWeakNetworkAutoDowngrade,
                     ),
                   ),
                 ],

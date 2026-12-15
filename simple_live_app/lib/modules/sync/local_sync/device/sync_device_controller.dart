@@ -13,6 +13,7 @@ import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
 import 'package:simple_live_app/services/kuaishou_account_service.dart';
+import 'package:simple_live_app/services/huya_account_service.dart';
 import 'package:simple_live_app/services/profile_backup_service.dart';
 import 'package:simple_live_app/services/sync_service.dart';
 import 'package:simple_live_app/widgets/sync_progress_dialog.dart';
@@ -290,6 +291,28 @@ class SyncDeviceController extends BaseController {
     } catch (e) {
       SmartDialog.showToast("同步失败：${exceptionToString(e)}");
       Log.e("同步快手账号失败：$e", StackTrace.current);
+    } finally {
+      SyncProgressDialog.dismiss();
+    }
+  }
+
+  void syncHuyaAccount() async {
+    try {
+      final account = HuyaAccountService.instance;
+      if (!account.hasCookie.value) {
+        SmartDialog.showToast("未配置虎牙 Cookie");
+        return;
+      }
+      SyncProgressDialog.show(const SyncProgress(stage: "同步虎牙账号"));
+      await request.syncHuyaAccount(
+        client,
+        account.cookie,
+        account.cookieExpiresAtMs.value,
+      );
+      SmartDialog.showToast("已同步虎牙账号");
+    } catch (e) {
+      SmartDialog.showToast("同步失败：${exceptionToString(e)}");
+      Log.e("同步虎牙账号失败：$e", StackTrace.current);
     } finally {
       SyncProgressDialog.dismiss();
     }

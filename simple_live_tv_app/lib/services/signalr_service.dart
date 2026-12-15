@@ -97,6 +97,11 @@ class SignalRService {
   Stream<RoomSyncPayload> get onKuaishouAccountStream =>
       _onKuaishouAccountStreamController.stream;
 
+  final _onHuyaAccountStreamController =
+      StreamController<RoomSyncPayload>.broadcast();
+  Stream<RoomSyncPayload> get onHuyaAccountStream =>
+      _onHuyaAccountStreamController.stream;
+
   final _onRoomDestroyedStreamController = StreamController<String>.broadcast();
   Stream<String> get onRoomDestroyedStream =>
       _onRoomDestroyedStreamController.stream;
@@ -340,6 +345,7 @@ class SignalRService {
     _onDouyuAccountStreamController.close();
     _onDouyinAccountStreamController.close();
     _onKuaishouAccountStreamController.close();
+    _onHuyaAccountStreamController.close();
     _onRoomDestroyedStreamController.close();
     _onRoomUserUpdatedStreamController.close();
     _stopHeartbeat();
@@ -439,6 +445,9 @@ class SignalRService {
           break;
         case "kuaishouAccountReceived":
           _emitBoolString(data, _onKuaishouAccountStreamController);
+          break;
+        case "huyaAccountReceived":
+          _emitBoolString(data, _onHuyaAccountStreamController);
           break;
         case "roomDestroyed":
           _onRoomDestroyedStreamController
@@ -588,6 +597,8 @@ class SignalRService {
         return "sendDouyinAccount";
       case "SendKuaishouAccount":
         return "sendKuaishouAccount";
+      case "SendHuyaAccount":
+        return "sendHuyaAccount";
       default:
         return action;
     }

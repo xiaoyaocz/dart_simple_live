@@ -202,4 +202,26 @@ class SyncClientRequest {
       throw data["message"];
     }
   }
+
+  /// 同步虎牙账号。cookieExpiresAt 为可选字段，旧版本接收端会自动忽略
+  Future<bool> syncHuyaAccount(
+    SyncClinet client,
+    String cookie,
+    int cookieExpiresAt,
+  ) async {
+    var url = "http://${client.address}:${client.port}/sync/account/huya";
+    var data = await HttpClient.instance.postJson(
+      url,
+      data: {
+        "cookie": cookie,
+        "cookieExpiresAt": cookieExpiresAt,
+      },
+    );
+
+    if (data["status"]) {
+      return true;
+    } else {
+      throw data["message"];
+    }
+  }
 }

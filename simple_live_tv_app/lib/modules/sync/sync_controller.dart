@@ -13,6 +13,7 @@ import 'package:simple_live_tv_app/services/bulk_data_import_service.dart';
 import 'package:simple_live_tv_app/services/douyin_account_service.dart';
 import 'package:simple_live_tv_app/services/douyu_account_service.dart';
 import 'package:simple_live_tv_app/services/kuaishou_account_service.dart';
+import 'package:simple_live_tv_app/services/huya_account_service.dart';
 import 'package:simple_live_tv_app/services/signalr_service.dart';
 import 'package:simple_live_tv_app/widgets/sync_progress_dialog.dart';
 
@@ -28,6 +29,7 @@ class SyncController extends BaseController {
   StreamSubscription? _onDouyuAccountSubscription;
   StreamSubscription? _onDouyinAccountSubscription;
   StreamSubscription? _onKuaishouAccountSubscription;
+  StreamSubscription? _onHuyaAccountSubscription;
   final currentRoomId = "--".obs;
   final RxList<RoomUser> roomUsers = <RoomUser>[].obs;
   Timer? _timer;
@@ -133,6 +135,8 @@ class SyncController extends BaseController {
         signalR.onDouyinAccountStream.listen(onReceiveDouyinAccount);
     _onKuaishouAccountSubscription =
         signalR.onKuaishouAccountStream.listen(onReceiveKuaishouAccount);
+    _onHuyaAccountSubscription =
+        signalR.onHuyaAccountStream.listen(onReceiveHuyaAccount);
   }
 
   SyncProgress _stageProgress(String stage, RoomSyncPayload payload) {
@@ -356,6 +360,30 @@ class SyncController extends BaseController {
     }
   }
 
+  void onReceiveHuyaAccount(RoomSyncPayload payload) async {
+    try {
+      final jsonBody = json.decode(payload.content);
+      if (jsonBody is! Map) {
+        throw const FormatException("账号数据格式不是对象");
+      }
+      final cookie = jsonBody['cookie']?.toString() ?? "";
+      if (cookie.isEmpty) {
+        throw const FormatException("账号 Cookie 为空");
+      }
+      final expiresAtMs = (jsonBody['cookieExpiresAt'] as num?)?.toInt() ?? 0;
+      HuyaAccountService.instance.setCookie(
+        cookie,
+        expiresAt: expiresAtMs > 0
+            ? DateTime.fromMillisecondsSinceEpoch(expiresAtMs)
+            : null,
+      );
+      SmartDialog.showToast('已同步虎牙账号');
+    } catch (e) {
+      SmartDialog.showToast("同步失败:$e");
+      Log.logPrint(e);
+    }
+  }
+
   @override
   void onClose() {
     _timer?.cancel();
@@ -369,6 +397,7 @@ class SyncController extends BaseController {
     _onDouyuAccountSubscription?.cancel();
     _onDouyinAccountSubscription?.cancel();
     _onKuaishouAccountSubscription?.cancel();
+    _onHuyaAccountSubscription?.cancel();
     signalR.dispose();
     super.onClose();
   }

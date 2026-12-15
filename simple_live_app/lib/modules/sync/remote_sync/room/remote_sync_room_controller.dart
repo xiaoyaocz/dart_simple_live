@@ -18,6 +18,7 @@ import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
 import 'package:simple_live_app/services/kuaishou_account_service.dart';
+import 'package:simple_live_app/services/huya_account_service.dart';
 import 'package:simple_live_app/services/iptv_service.dart';
 import 'package:simple_live_app/models/db/iptv_favorite.dart';
 import 'package:simple_live_app/modules/iptv/channels/iptv_channels_controller.dart';
@@ -42,6 +43,7 @@ class RemoteSyncRoomController extends BaseController {
   StreamSubscription? _onDouyuAccountSubscription;
   StreamSubscription? _onDouyinAccountSubscription;
   StreamSubscription? _onKuaishouAccountSubscription;
+  StreamSubscription? _onHuyaAccountSubscription;
   StreamSubscription? _onIptvFavoriteSubscription;
   var currentRoomId = "--".obs;
   RxList<RoomUser> roomUsers = <RoomUser>[].obs;
@@ -234,6 +236,9 @@ class RemoteSyncRoomController extends BaseController {
     _onKuaishouAccountSubscription =
         signalR.onKuaishouAccountStream.listen((data) {
       onReceiveKuaishouAccount(data);
+    });
+    _onHuyaAccountSubscription = signalR.onHuyaAccountStream.listen((data) {
+      onReceiveHuyaAccount(data);
     });
     _onIptvFavoriteSubscription =
         signalR.onIptvFavoriteStream.listen((data) {
@@ -444,6 +449,30 @@ class RemoteSyncRoomController extends BaseController {
             : null,
       );
       SmartDialog.showToast('已同步快手账号');
+    } catch (e) {
+      SmartDialog.showToast("同步失败:$e");
+      Log.logPrint(e);
+    }
+  }
+
+  void onReceiveHuyaAccount(RoomSyncPayload payload) async {
+    try {
+      var jsonBody = json.decode(payload.content);
+      if (jsonBody is! Map) {
+        throw const FormatException("账号数据格式不是对象");
+      }
+      var cookie = jsonBody['cookie']?.toString() ?? "";
+      if (cookie.isEmpty) {
+        throw const FormatException("账号 Cookie 为空");
+      }
+      final expiresAtMs = (jsonBody['cookieExpiresAt'] as num?)?.toInt() ?? 0;
+      HuyaAccountService.instance.setCookie(
+        cookie,
+        expiresAt: expiresAtMs > 0
+            ? DateTime.fromMillisecondsSinceEpoch(expiresAtMs)
+            : null,
+      );
+      SmartDialog.showToast('已同步虎牙账号');
     } catch (e) {
       SmartDialog.showToast("同步失败:$e");
       Log.logPrint(e);
@@ -715,6 +744,41 @@ class RemoteSyncRoomController extends BaseController {
     }
   }
 
+  void syncHuyaAccount() async {
+    try {
+      if (roomUsers.length <= 1) {
+        SmartDialog.showToast("无设备连接");
+        return;
+      }
+      final account = HuyaAccountService.instance;
+      if (!account.hasCookie.value) {
+        SmartDialog.showToast("未配置虎牙 Cookie");
+        return;
+      }
+      SyncProgressDialog.show(const SyncProgress(stage: "发送虎牙账号"));
+
+      var resp = await signalR.sendContent(
+        roomName: currentRoomId.value,
+        action: "SendHuyaAccount",
+        overlay: true,
+        content: json.encode({
+          "cookie": account.cookie,
+          "cookieExpiresAt": account.cookieExpiresAtMs.value,
+        }),
+      );
+      if (resp.isSuccess) {
+        SmartDialog.showToast("已发送虎牙账号");
+      } else {
+        SmartDialog.showToast("发送失败:${resp.message}");
+      }
+    } catch (e) {
+      SmartDialog.showToast("同步失败:$e");
+      Log.logPrint(e);
+    } finally {
+      SyncProgressDialog.dismiss();
+    }
+  }
+
   /// 发送IPTV频道收藏列表
   void syncIptvFavorite() async {
     try {
@@ -790,6 +854,7 @@ class RemoteSyncRoomController extends BaseController {
     _onDouyuAccountSubscription?.cancel();
     _onDouyinAccountSubscription?.cancel();
     _onKuaishouAccountSubscription?.cancel();
+    _onHuyaAccountSubscription?.cancel();
     _onIptvFavoriteSubscription?.cancel();
     signalR.dispose();
     super.onClose();

@@ -96,6 +96,17 @@ class SyncDevicePage extends GetView<SyncDeviceController> {
                 ),
                 AppStyle.divider,
                 ListTile(
+                  leading: Image.asset('assets/images/huya.png',
+                      width: 36, height: 36),
+                  title: const Text("同步虎牙账号"),
+                  subtitle: const Text("给 TV 等设备同步 Cookie，解锁会员清晰度挡位"),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    controller.syncHuyaAccount();
+                  },
+                ),
+                AppStyle.divider,
+                ListTile(
                   leading: Image.asset('assets/images/douyu.png',
                       width: 36, height: 36),
                   title: const Text("同步斗鱼账号"),

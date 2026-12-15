@@ -241,6 +241,15 @@ class RemoteSyncRoomPage extends GetView<RemoteSyncRoomController> {
                 ),
                 AppStyle.divider,
                 ListTile(
+                  leading: const Icon(Icons.account_circle_outlined),
+                  title: const Text("发送虎牙账号"),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    controller.syncHuyaAccount();
+                  },
+                ),
+                AppStyle.divider,
+                ListTile(
                   leading: const Icon(Icons.live_tv_outlined),
                   title: const Text("发送IPTV频道收藏"),
                   trailing: const Icon(Icons.chevron_right),

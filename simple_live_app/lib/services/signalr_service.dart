@@ -97,6 +97,11 @@ class SignalRService {
   Stream<RoomSyncPayload> get onKuaishouAccountStream =>
       _onKuaishouAccountStreamController.stream;
 
+  final _onHuyaAccountStreamController =
+      StreamController<RoomSyncPayload>.broadcast();
+  Stream<RoomSyncPayload> get onHuyaAccountStream =>
+      _onHuyaAccountStreamController.stream;
+
   /// IPTV频道收藏同步流
   final _onIptvFavoriteStreamController =
       StreamController<RoomSyncPayload>.broadcast();
@@ -348,6 +353,7 @@ class SignalRService {
     _onDouyuAccountStreamController.close();
     _onDouyinAccountStreamController.close();
     _onKuaishouAccountStreamController.close();
+    _onHuyaAccountStreamController.close();
     _onIptvFavoriteStreamController.close();
     _onRoomDestroyedStreamController.close();
     _onRoomUserUpdatedStreamController.close();
@@ -448,6 +454,9 @@ class SignalRService {
           break;
         case "kuaishouAccountReceived":
           _emitBoolString(data, _onKuaishouAccountStreamController);
+          break;
+        case "huyaAccountReceived":
+          _emitBoolString(data, _onHuyaAccountStreamController);
           break;
         case "iptvFavoriteReceived":
           _emitBoolString(data, _onIptvFavoriteStreamController);
@@ -609,6 +618,8 @@ class SignalRService {
         return "sendDouyinAccount";
       case "SendKuaishouAccount":
         return "sendKuaishouAccount";
+      case "SendHuyaAccount":
+        return "sendHuyaAccount";
       case "SendIptvFavorite":
         return "sendIptvFavorite";
       default:

@@ -63,6 +63,7 @@ dependencies:
   screen_retriever: ^0.2.0 #屏幕范围
   floating: ^6.0.0 #PIP画中画
   flutter_inappwebview: ^6.1.5 #WebView
+  webview_all: ^1.5.5 #WebView（Linux 走 WebKitGTK，用于虎牙/快手网页登录）
   connectivity_plus: 7.0.0 #网络状态
   qr_code_scanner_plus: ^2.0.14 #二维码扫描
   volume_controller: ^3.4.0 #音量控制

@@ -423,10 +423,10 @@ class AccountController extends GetxController {
     );
   }
 
-  bool get canUseKuaishouWebLogin => !Platform.isLinux;
+  bool get canUseKuaishouWebLogin => true;
 
-  /// flutter_inappwebview 无 Linux 原生实现，内嵌网页登录仅限其余平台
-  bool get canUseInAppWebLogin => !Platform.isLinux;
+  /// 全平台支持内嵌网页登录（Linux 由 webview_all/WebKitGTK 实现）
+  bool get canUseInAppWebLogin => true;
 
   void kuaishouWebLogin() {
     Get.toNamed(RoutePath.kKuaishouWebLogin);

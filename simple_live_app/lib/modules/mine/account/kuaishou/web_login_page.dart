@@ -1,10 +1,26 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:get/get.dart';
 import 'package:simple_live_app/modules/mine/account/kuaishou/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/kuaishou/web_login_linux.dart';
 
-class KuaishouWebLoginPage extends GetView<KuaishouWebLoginController> {
+class KuaishouWebLoginPage extends StatelessWidget {
   const KuaishouWebLoginPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    // Linux 走 webview_all(WebKitGTK)，其余平台走 flutter_inappwebview
+    if (Platform.isLinux) {
+      return const KuaishouWebLoginPageLinux();
+    }
+    return const InAppKuaishouWebLoginPage();
+  }
+}
+
+class InAppKuaishouWebLoginPage extends GetView<KuaishouWebLoginController> {
+  const InAppKuaishouWebLoginPage({super.key});
 
   @override
   Widget build(BuildContext context) {

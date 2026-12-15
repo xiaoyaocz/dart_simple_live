@@ -43,6 +43,7 @@ import 'package:simple_live_app/modules/mine/account/bilibili/qr_login_page.dart
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/douyin/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/douyin/web_login_linux.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_linux.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_page.dart';
@@ -283,7 +284,9 @@ class AppPages {
       name: RoutePath.kDouyinWebLogin,
       page: () => const DouyinWebLoginPage(),
       bindings: [
-        BindingsBuilder.put(() => DouyinWebLoginController()),
+        BindingsBuilder.put(() => Platform.isLinux
+            ? DouyinWebLoginControllerLinux()
+            : DouyinWebLoginController()),
       ],
     ),
     //快手Web登录

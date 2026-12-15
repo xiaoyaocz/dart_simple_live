@@ -225,7 +225,7 @@ class Utils {
                 ),
               ),
               Expanded(
-                child: child,
+                child: SingleChildScrollView(child: child),
               ),
             ],
           ),

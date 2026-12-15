@@ -325,6 +325,14 @@ class LiveRoomController extends PlayerController
   Timer? _onlineRefreshTimer;
   Timer? _memoryCleanupTimer; // 内存清理定时器
   bool _onlineRefreshInFlight = false;
+
+  /// 连续轮询到 0 人数的次数：连续两次才把界面人数降为 0
+  int _polledZeroCount = 0;
+
+  /// 分区列表人数兜底的限频状态：同一房间 30 秒内最多触发一次
+  DateTime? _categoryOnlineLookupAt;
+  String? _categoryOnlineLookupRoomId;
+  static const Duration _categoryOnlineLookupInterval = Duration(seconds: 30);
   final LiveStatusRefreshPolicy _onlineStatusRefreshPolicy =
       LiveStatusRefreshPolicy();
   bool _volumeSliderPointerEntered = false;
@@ -1144,6 +1152,7 @@ class LiveRoomController extends PlayerController
   void _restartOnlineRefreshTimer() {
     _onlineRefreshTimer?.cancel();
     _onlineRefreshInFlight = false;
+    _polledZeroCount = 0;
     _onlineStatusRefreshPolicy.reset();
     if (!liveStatus.value) {
       return;
@@ -1175,8 +1184,14 @@ class LiveRoomController extends PlayerController
         final reportedLive = roomDetail.status || roomDetail.isRecord;
         if (reportedLive) {
           _onlineStatusRefreshPolicy.reset();
-          online.value = roomDetail.online;
+          online.value = await _resolvePolledOnline(roomDetail);
           liveStatus.value = true;
+          return;
+        }
+        if (roomDetail.online < 0) {
+          // 平台未下发可判定状态的数据（如快手风控页），不按下播处理，
+          // 人数走分区列表兜底，播放与弹幕不受影响
+          online.value = await _resolvePolledOnline(roomDetail);
           return;
         }
         final confirmedOffline = _onlineStatusRefreshPolicy.confirmOffline(
@@ -1206,6 +1221,69 @@ class LiveRoomController extends PlayerController
         }
       }
     });
+  }
+
+  /// 轮询拿到的新人数：>0 直接采用；0 需要连续两次才降为 0；
+  /// -1（平台未下发房间级人数）走分区列表兜底，兜底不到保留旧值
+  Future<int> _resolvePolledOnline(LiveRoomDetail roomDetail) async {
+    final incoming = roomDetail.online;
+    if (incoming > 0) {
+      _polledZeroCount = 0;
+      return incoming;
+    }
+    if (incoming < 0) {
+      final fallback = await _lookupOnlineFromCategory(roomDetail);
+      if (fallback > 0) {
+        _polledZeroCount = 0;
+        return fallback;
+      }
+      return online.value > 0 ? online.value : 0;
+    }
+    // incoming == 0：仍在播放或缓冲时视为瞬时抖动，保留旧值；
+    // 无播放证据时连续两次 0 才降为 0，避免接口抖动导致人数跳变
+    final hasPlaybackEvidence =
+        hasCreatedPlayer && (player.state.playing || player.state.buffering);
+    if (hasPlaybackEvidence) {
+      _polledZeroCount = 0;
+      return online.value > 0 ? online.value : 0;
+    }
+    _polledZeroCount += 1;
+    if (_polledZeroCount >= 2) {
+      return 0;
+    }
+    return online.value > 0 ? online.value : 0;
+  }
+
+  /// 分区列表人数兜底：详情页缺少房间级人数时，按分区拉一次列表，
+  /// 用房间 ID 匹配顶层 watchingCount；同一房间 30 秒内最多触发一次
+  Future<int> _lookupOnlineFromCategory(LiveRoomDetail roomDetail) async {
+    final categoryId = roomDetail.categoryId ?? detail.value?.categoryId ?? '';
+    final lookupRoomId =
+        roomDetail.roomId.isNotEmpty ? roomDetail.roomId : roomId;
+    if (categoryId.isEmpty || lookupRoomId.isEmpty) {
+      return -1;
+    }
+    final lastAt = _categoryOnlineLookupAt;
+    if (lastAt != null &&
+        _categoryOnlineLookupRoomId == lookupRoomId &&
+        DateTime.now().difference(lastAt) < _categoryOnlineLookupInterval) {
+      return -1;
+    }
+    _categoryOnlineLookupAt = DateTime.now();
+    _categoryOnlineLookupRoomId = lookupRoomId;
+    try {
+      final result = await site.liveSite.getCategoryRooms(
+        LiveSubCategory(id: categoryId, name: '', parentId: ''),
+      );
+      for (final item in result.items) {
+        if (item.roomId == lookupRoomId && item.online > 0) {
+          return item.online;
+        }
+      }
+    } catch (e) {
+      Log.d("分区列表人数兜底失败: $e");
+    }
+    return -1;
   }
 
   void _refreshDanmakuOverlay(String reason) {
@@ -1994,7 +2072,9 @@ class LiveRoomController extends PlayerController
       addHistory();
       // 刷新关注状态
       followed.value = DBService.instance.getFollowExist("${site.id}_$roomId");
-      online.value = detail.value!.online;
+      // online == -1 表示平台未下发房间级人数（未知），界面按 0 展示，
+      // 不把 -1 透传给显示层；轮询兜底会通过分区列表补回真实人数
+      online.value = detail.value!.online < 0 ? 0 : detail.value!.online;
       liveStatus.value = detail.value!.status || detail.value!.isRecord;
       _restartSuperChatRefreshTimer();
       _restartOnlineRefreshTimer();

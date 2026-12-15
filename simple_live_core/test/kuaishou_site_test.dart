@@ -226,4 +226,103 @@ void main() {
       expect((room!['liveStream'] as Map)['id'], 'active-stream');
     });
   });
+
+  group('KuaishouSite.parseCount', () {
+    test('parses plain numbers', () {
+      expect(KuaishouSite.parseCount(1234), 1234);
+      expect(KuaishouSite.parseCount('1234'), 1234);
+      expect(KuaishouSite.parseCount('0'), 0);
+      expect(KuaishouSite.parseCount(1.2), 1);
+    });
+
+    test('parses wan-suffixed formatted values', () {
+      expect(KuaishouSite.parseCount('1万+'), 10000);
+      expect(KuaishouSite.parseCount('1万'), 10000);
+      expect(KuaishouSite.parseCount('1.5万'), 15000);
+      expect(KuaishouSite.parseCount('1.2万+'), 12000);
+      expect(KuaishouSite.parseCount('12.34万'), 123400);
+    });
+
+    test('parses comma-grouped values', () {
+      expect(KuaishouSite.parseCount('1,234'), 1234);
+      expect(KuaishouSite.parseCount('12,345,678'), 12345678);
+    });
+
+    test('returns -1 for unknown values', () {
+      expect(KuaishouSite.parseCount(null), -1);
+      expect(KuaishouSite.parseCount(''), -1);
+      expect(KuaishouSite.parseCount('   '), -1);
+      expect(KuaishouSite.parseCount('abc'), -1);
+      expect(KuaishouSite.parseCount('万'), -1);
+    });
+
+    test('parseCardOnline clamps unknown values to zero', () {
+      expect(KuaishouSite.parseCardOnline('1万+'), 10000);
+      expect(KuaishouSite.parseCardOnline(null), 0);
+      expect(KuaishouSite.parseCardOnline('abc'), 0);
+    });
+  });
+
+  group('KuaishouSite.resolveRoomOnline', () {
+    test('never reads the aggregated gameInfo.watchingCount', () {
+      // 详情页只有 gameInfo.watchingCount（分区聚合值，如"1万+"）时
+      // 必须返回 -1，不能把分区观看量当房间在线人数
+      expect(
+        KuaishouSite.resolveRoomOnline({
+          'gameInfo': {'watchingCount': '1万+'},
+        }),
+        -1,
+      );
+    });
+
+    test('prefers the liveStream watchingCount', () {
+      expect(
+        KuaishouSite.resolveRoomOnline({
+          'watchingCount': 100,
+          'liveStream': {'watchingCount': 652},
+          'gameInfo': {'watchingCount': '1万+'},
+        }),
+        652,
+      );
+    });
+
+    test('falls back to the room-level watchingCount', () {
+      expect(
+        KuaishouSite.resolveRoomOnline({
+          'watchingCount': 652,
+          'liveStream': {},
+          'gameInfo': {'watchingCount': '1万+'},
+        }),
+        652,
+      );
+    });
+
+    test('returns -1 when no room-level value exists', () {
+      expect(
+        KuaishouSite.resolveRoomOnline({
+          'liveStream': {'watchingCount': null},
+        }),
+        -1,
+      );
+      expect(KuaishouSite.resolveRoomOnline({}), -1);
+    });
+  });
+
+  group('KuaishouSite.isRiskControlRoom', () {
+    test('detects the error type 22 verification page', () {
+      expect(
+        KuaishouSite.isRiskControlRoom({
+          'errorType': {'type': 22, 'title': '访问校验'},
+        }),
+        isTrue,
+      );
+      expect(
+        KuaishouSite.isRiskControlRoom({
+          'errorType': {'type': 0},
+        }),
+        isFalse,
+      );
+      expect(KuaishouSite.isRiskControlRoom({}), isFalse);
+    });
+  });
 }

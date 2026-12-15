@@ -1044,7 +1044,10 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       detail.value = await site.liveSite.getRoomDetail(roomId: roomId);
 
       addHistory();
-      online.value = detail.value!.online;
+      // online == -1 表示平台未下发房间级人数（未知），界面按 0 展示，
+      // 不把 -1 透传给显示层
+      online.value =
+          detail.value!.online < 0 ? 0 : detail.value!.online;
       liveStatus.value = detail.value!.status || detail.value!.isRecord;
       if (liveStatus.value) {
         _autoSwitchOfflineHops = 0;

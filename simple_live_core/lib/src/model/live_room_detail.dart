@@ -16,7 +16,7 @@ class LiveRoomDetail {
   /// 头像
   final String userAvatar;
 
-  /// 在线
+  /// 在线人数；-1 表示未知（平台未下发房间级人数，由上层保留旧值或兜底）
   final int online;
 
   /// 介绍

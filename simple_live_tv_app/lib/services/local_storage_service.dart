@@ -191,6 +191,10 @@ class LocalStorageService extends GetxService {
   static const String kKuaishouKww = "KuaishouKww";
   static const String kKuaishouCookieExpiresAt = "KuaishouCookieExpiresAt";
 
+  /// 虎牙 Cookie（用于解锁会员清晰度挡位）
+  static const String kHuyaCookie = "HuyaCookie";
+  static const String kHuyaCookieExpiresAt = "HuyaCookieExpiresAt";
+
   ///主题色
   static const String kStyleColor = "kStyleColor";
 

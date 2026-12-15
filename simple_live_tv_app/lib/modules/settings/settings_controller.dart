@@ -12,6 +12,7 @@ import 'package:simple_live_tv_app/routes/app_navigation.dart';
 import 'package:simple_live_tv_app/services/bilibili_account_service.dart';
 import 'package:simple_live_tv_app/services/douyu_account_service.dart';
 import 'package:simple_live_tv_app/services/douyin_account_service.dart';
+import 'package:simple_live_tv_app/services/huya_account_service.dart';
 import 'package:simple_live_tv_app/services/kuaishou_account_service.dart';
 import 'package:simple_live_tv_app/services/signalr_service.dart';
 
@@ -488,6 +489,94 @@ class SettingsController extends BaseController
     }
     KuaishouAccountService.instance.clearCookie();
     SmartDialog.showToast("已清除自定义快手 Cookie");
+    update();
+  }
+
+  void huyaTap() async {
+    final account = HuyaAccountService.instance;
+    final action = await Utils.showOptionDialog<String>(
+      [
+        "编辑或导入 Cookie",
+        if (account.hasCookie.value) "查看当前 Cookie",
+        if (account.hasCookie.value) "导出到剪贴板",
+        if (account.hasCookie.value) "清除 Cookie",
+      ],
+      "编辑或导入 Cookie",
+      title: "虎牙账号",
+    );
+    switch (action) {
+      case "编辑或导入 Cookie":
+        await _editHuyaCookie();
+        break;
+      case "查看当前 Cookie":
+        await _showHuyaCookie();
+        break;
+      case "导出到剪贴板":
+        await _exportHuyaCookie();
+        break;
+      case "清除 Cookie":
+        await _clearHuyaCookie();
+        break;
+      default:
+        break;
+    }
+  }
+
+  Future<void> _editHuyaCookie() async {
+    final account = HuyaAccountService.instance;
+    final value = await Utils.showEditTextDialog(
+      account.cookie,
+      title: "虎牙 Cookie",
+      hintText: "粘贴 www.huya.com 完整 Cookie，配置后可解锁会员清晰度挡位",
+    );
+    if (value == null) {
+      return;
+    }
+    final input = value.trim();
+    if (input.isEmpty) {
+      account.clearCookie();
+      SmartDialog.showToast("已清除自定义虎牙 Cookie");
+      update();
+      return;
+    }
+    account.setCookie(input);
+    SmartDialog.showToast("虎牙 Cookie 已保存");
+    update();
+  }
+
+  Future<void> _showHuyaCookie() async {
+    final account = HuyaAccountService.instance;
+    if (account.cookie.isEmpty) {
+      SmartDialog.showToast("当前没有自定义虎牙 Cookie");
+      return;
+    }
+    await Utils.showMessageDialog(
+      account.cookie,
+      title: "当前虎牙 Cookie",
+      selectable: true,
+    );
+  }
+
+  Future<void> _exportHuyaCookie() async {
+    final account = HuyaAccountService.instance;
+    if (account.cookie.isEmpty) {
+      SmartDialog.showToast("当前没有自定义虎牙 Cookie");
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: account.cookie));
+    SmartDialog.showToast("已复制当前虎牙 Cookie");
+  }
+
+  Future<void> _clearHuyaCookie() async {
+    final confirmed = await Utils.showAlertDialog(
+      "确定要清除自定义虎牙 Cookie 吗？清除后 HDR 等会员清晰度挡位不可用。",
+      title: "清除配置",
+    );
+    if (!confirmed) {
+      return;
+    }
+    HuyaAccountService.instance.clearCookie();
+    SmartDialog.showToast("已清除自定义虎牙 Cookie");
     update();
   }
 

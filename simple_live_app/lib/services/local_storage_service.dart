@@ -148,6 +148,8 @@ class LocalStorageService extends GetxService {
   static const String kKuaishouCookie = "KuaishouCookie";
   static const String kKuaishouKww = "KuaishouKww";
   static const String kKuaishouCookieExpiresAt = "KuaishouCookieExpiresAt";
+  static const String kHuyaCookie = "HuyaCookie";
+  static const String kHuyaCookieExpiresAt = "HuyaCookieExpiresAt";
   static const String kStyleColor = "kStyleColor";
   static const String kIsDynamic = "kIsDynamic";
   static const String kBilibiliLoginTip = "BilibiliLoginTip";

@@ -42,13 +42,13 @@ class AccountPage extends GetView<AccountController> {
               trailing: const Icon(Icons.chevron_right),
               onTap: controller.douyuTap,
             )),
-            ListTile(
+            Obx(() => ListTile(
               leading: Image.asset('assets/images/huya.png', width: 36, height: 36),
               title: const Text("虎牙直播"),
-              subtitle: const Text("无需登录"),
-              enabled: false,
+              subtitle: Text(controller.getHuyaCookieSummaryText()),
               trailing: const Icon(Icons.chevron_right),
-            ),
+              onTap: controller.huyaTap,
+            )),
             Obx(() => ListTile(
               leading: Image.asset('assets/images/douyin.png', width: 36, height: 36),
               title: const Text("抖音直播"),

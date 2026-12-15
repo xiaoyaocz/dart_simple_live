@@ -29,19 +29,44 @@ class HuyaSite implements LiveSite {
     'User-Agent': HYSDK_UA,
   };
 
-  final BaseTarsHttp tupClient = BaseTarsHttp(
+  // 注意：BaseTarsHttp 构造时会把 headers 固化进 Dio 配置，
+  // 注入 Cookie 后必须重建 tup 客户端，仅改静态 Map 不会生效
+  BaseTarsHttp tupClient = BaseTarsHttp(
     "http://wup.huya.com",
     "liveui",
     headers: requestHeaders,
   );
-  final BaseTarsHttp messageBoardClient = BaseTarsHttp(
+  BaseTarsHttp messageBoardClient = BaseTarsHttp(
     "http://wup.huya.com",
     "wupui",
     headers: requestHeaders,
   );
 
+  /// 可选的自定义 Cookie（登录态，用于解锁会员清晰度挡位）
+  String customCookie = '';
+
   String? playUserAgent;
   DateTime? _lastHeadlineEmptyLogAt;
+
+  /// 注入自定义 Cookie：同步写入 wup 请求头与播放请求头；
+  /// 空字符串表示清除登录态
+  void setCustomCookie(String cookie) {
+    customCookie = cookie.trim();
+    requestHeaders.remove('cookie');
+    if (customCookie.isNotEmpty) {
+      requestHeaders['cookie'] = customCookie;
+    }
+    tupClient = BaseTarsHttp(
+      "http://wup.huya.com",
+      "liveui",
+      headers: requestHeaders,
+    );
+    messageBoardClient = BaseTarsHttp(
+      "http://wup.huya.com",
+      "wupui",
+      headers: requestHeaders,
+    );
+  }
 
   @override
   String id = "huya";
@@ -255,7 +280,11 @@ class HuyaSite implements LiveSite {
 
       qualities.add(
         LivePlayQuality(
-          data: {"urls": urlData.lines, "bitRate": item.bitRate},
+          data: {
+            "urls": urlData.lines,
+            "bitRate": item.bitRate,
+            "codec": resolveCodecForQuality(item.name),
+          },
           quality: item.name,
         ),
       );
@@ -287,20 +316,40 @@ class HuyaSite implements LiveSite {
     required LivePlayQuality quality,
   }) async {
     var ls = <String>[];
+    final codec = quality.data is Map && quality.data["codec"] is int
+        ? quality.data["codec"] as int
+        : 264;
     for (var element in quality.data["urls"]) {
       var line = element as HuyaLineModel;
-      var url = await getPlayUrl(line, quality.data["bitRate"]);
+      var url = await getPlayUrl(line, quality.data["bitRate"], codec: codec);
       ls.add(url);
     }
     // 最新UA需要额外验证，此方法暂时弃用
     // var ua = await getHuYaUA();
-    return LivePlayUrl(urls: ls, headers: {"user-agent": HYSDK_UA});
+    return LivePlayUrl(
+      urls: ls,
+      headers: {
+        "user-agent": HYSDK_UA,
+        if (customCookie.isNotEmpty) "cookie": customCookie,
+      },
+    );
   }
 
-  Future<String> getPlayUrl(HuyaLineModel line, int bitRate) async {
+  /// 按清晰度名选择编解码：登录态下 HDR/蓝光/原画挡位走 h265，
+  /// 其余保持 h264（未登录一律 264）
+  int resolveCodecForQuality(String name) {
+    if (customCookie.isEmpty) {
+      return 264;
+    }
+    const premiumMarks = ['HDR', '蓝光', '原画'];
+    return premiumMarks.any(name.contains) ? 265 : 264;
+  }
+
+  Future<String> getPlayUrl(HuyaLineModel line, int bitRate,
+      {int codec = 264}) async {
     var antiCode = await getCndTokenInfoEx(line.streamName);
     antiCode = buildAntiCode(line.streamName, line.presenterUid, antiCode);
-    var url = '${line.line}/${line.streamName}.flv?${antiCode}&codec=264';
+    var url = '${line.line}/${line.streamName}.flv?${antiCode}&codec=$codec';
     if (bitRate > 0) {
       url += "&ratio=$bitRate";
     }
@@ -456,7 +505,9 @@ class HuyaSite implements LiveSite {
     var biterates = tLiveInfo["tLiveStreamInfo"]["vBitRateInfo"]["value"];
     for (var item in biterates) {
       var name = item["sDisplayName"].toString();
-      if (name.contains("HDR")) {
+      // HDR 挡位需要登录态才能拉到可用流：未配置 Cookie 时隐藏，
+      // 配置后保留展示（赛事最高清晰度常带 HDR 标记）
+      if (name.contains("HDR") && customCookie.isEmpty) {
         continue;
       }
       huyaBiterates.add(

@@ -15,6 +15,7 @@ import 'package:simple_live_tv_app/modules/settings/follow_update_interval_optio
 import 'package:simple_live_tv_app/services/bilibili_account_service.dart';
 import 'package:simple_live_tv_app/services/douyu_account_service.dart';
 import 'package:simple_live_tv_app/services/douyin_account_service.dart';
+import 'package:simple_live_tv_app/services/huya_account_service.dart';
 import 'package:simple_live_tv_app/services/follow_user_service.dart';
 import 'package:simple_live_tv_app/services/kuaishou_account_service.dart';
 import 'package:simple_live_tv_app/services/mpv_options_service.dart';
@@ -971,18 +972,20 @@ class SettingsPage extends GetView<SettingsController> {
           ),
         ),
         AppStyle.vGap24,
-        HighlightListTile(
-          focusNode: AppFocusNode(),
-          title: "虎牙账号",
-          subtitle: "无需登录",
-          leading: Image.asset(
-            "assets/images/huya.png",
-            width: 64.w,
-            height: 64.w,
+        Obx(
+          () => HighlightListTile(
+            focusNode: AppFocusNode(),
+            title: "虎牙账号",
+            subtitle: HuyaAccountService.instance.hasCookie.value
+                ? "已配置 Cookie，可解锁会员清晰度挡位（如 HDR）"
+                : "无需登录即可观看；配置 Cookie 可解锁会员清晰度挡位",
+            leading: Image.asset(
+              "assets/images/huya.png",
+              width: 64.w,
+              height: 64.w,
+            ),
+            onTap: controller.huyaTap,
           ),
-          onTap: () {
-            SmartDialog.showToast("无需登录虎牙，您可以直接观看直播");
-          },
         ),
         AppStyle.vGap24,
         Obx(

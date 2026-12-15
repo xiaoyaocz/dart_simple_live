@@ -13,6 +13,7 @@ import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
+import 'package:simple_live_app/services/huya_account_service.dart';
 import 'package:simple_live_app/services/kuaishou_account_service.dart';
 import 'package:simple_live_app/services/iptv_service.dart';
 import 'package:simple_live_core/simple_live_core.dart';
@@ -21,6 +22,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 class AccountController extends GetxController {
   static const _douyinHomeUrl = "https://www.douyin.com/";
   static const _kuaishouHomeUrl = "https://live.kuaishou.com/";
+  static const _huyaHomeUrl = "https://www.huya.com/";
 
   final douyinCookieCountdownTick = 0.obs;
   Timer? _douyinCookieCountdownTimer;
@@ -415,6 +417,247 @@ class AccountController extends GetxController {
 
   void kuaishouWebLogin() {
     Get.toNamed(RoutePath.kKuaishouWebLogin);
+  }
+
+  void huyaTap() {
+    huyaLogin();
+  }
+
+  void huyaLogin() {
+    final hasCookie = HuyaAccountService.instance.hasCookie.value;
+    Utils.showBottomSheet(
+      title: "虎牙账号",
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.open_in_browser),
+            title: const Text("浏览器登录后粘贴 Cookie"),
+            subtitle: const Text("使用系统浏览器打开虎牙，登录后回到这里粘贴完整 Cookie"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              Get.back();
+              await openHuyaInBrowserThenConfigCookie();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.edit_outlined),
+            title: const Text("Cookie登录"),
+            subtitle: const Text("手动粘贴 www.huya.com 完整 Cookie"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Get.back();
+              doHuyaCookieConfig();
+            },
+          ),
+          if (hasCookie)
+            ListTile(
+              leading: const Icon(Icons.visibility_outlined),
+              title: const Text("查看当前 Cookie"),
+              subtitle: const Text("可直接查看当前保存内容"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                showCurrentHuyaCookie();
+              },
+            ),
+          if (hasCookie)
+            ListTile(
+              leading: const Icon(Icons.copy_all_outlined),
+              title: const Text("导出到剪贴板"),
+              subtitle: const Text("复制当前 Cookie 文本"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                exportHuyaCookieToClipboard();
+              },
+            ),
+          if (Platform.isAndroid || Platform.isIOS)
+            ListTile(
+              leading: const Icon(Icons.file_open_outlined),
+              title: const Text("从文件导入 Cookie"),
+              subtitle: const Text("选择电脑传到手机上的 txt/cookie 文件"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                Get.back();
+                await importHuyaCookieFromFile();
+              },
+            ),
+          if (hasCookie)
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text("清除 Cookie"),
+              subtitle: const Text("清除后恢复匿名播放，HDR 等会员挡位不可用"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                Get.back();
+                await clearHuyaCookie();
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  void doHuyaCookieConfig() {
+    final account = HuyaAccountService.instance;
+    final cookieController = TextEditingController(text: account.cookie);
+    Get.dialog(
+      AlertDialog(
+        title: const Text("配置虎牙 Cookie"),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "配置登录 Cookie 后可解锁会员清晰度（如赛事 HDR 等高挡位）。可粘贴完整 Cookie 或 Request Headers，应用会自动提取 Cookie 行。",
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: cookieController,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  labelText: "Cookie",
+                  hintText: "粘贴 www.huya.com 的完整 Cookie",
+                  alignLabelWithHint: true,
+                  floatingLabelBehavior: FloatingLabelBehavior.always,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Get.back(), child: const Text("取消")),
+          TextButton(
+            onPressed: () {
+              final cookie = _normalizeCookieInput(cookieController.text);
+              Get.back();
+              if (cookie.isEmpty) {
+                account.clearCookie();
+                SmartDialog.showToast("已清除虎牙 Cookie，将使用匿名播放");
+              } else {
+                account.setCookie(cookie);
+                SmartDialog.showToast("虎牙 Cookie 已保存");
+              }
+            },
+            child: const Text("确定"),
+          ),
+        ],
+      ),
+    ).whenComplete(cookieController.dispose);
+  }
+
+  void showCurrentHuyaCookie() {
+    final cookie = HuyaAccountService.instance.cookie;
+    if (cookie.isEmpty) {
+      SmartDialog.showToast("当前没有自定义虎牙 Cookie");
+      return;
+    }
+    Get.dialog(
+      AlertDialog(
+        title: const Text("当前虎牙 Cookie"),
+        content: SingleChildScrollView(child: SelectableText(cookie)),
+        actions: [
+          TextButton(onPressed: () => Get.back(), child: const Text("关闭")),
+          TextButton(
+            onPressed: () {
+              Utils.copyToClipboard(cookie);
+              Get.back();
+            },
+            child: const Text("复制"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void exportHuyaCookieToClipboard() {
+    final cookie = HuyaAccountService.instance.cookie;
+    if (cookie.isEmpty) {
+      SmartDialog.showToast("当前没有自定义虎牙 Cookie");
+      return;
+    }
+    Utils.copyToClipboard(cookie);
+  }
+
+  Future<void> openHuyaInBrowserThenConfigCookie() async {
+    try {
+      final opened = await launchUrlString(
+        _huyaHomeUrl,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened) {
+        SmartDialog.showToast("无法打开系统浏览器，请手动打开 www.huya.com 后粘贴 Cookie");
+      }
+    } catch (_) {
+      SmartDialog.showToast("无法打开系统浏览器，请手动打开 www.huya.com 后粘贴 Cookie");
+    }
+    doHuyaCookieConfig();
+  }
+
+  Future<void> importHuyaCookieFromFile() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        allowMultiple: false,
+        type: FileType.any,
+        withData: true,
+      );
+      if (picked == null || picked.files.isEmpty) {
+        return;
+      }
+      final file = picked.files.single;
+      String content;
+      if (file.bytes != null) {
+        content = utf8.decode(file.bytes!, allowMalformed: true);
+      } else if (file.path != null && file.path!.isNotEmpty) {
+        content = await File(file.path!).readAsString();
+      } else {
+        SmartDialog.showToast("无法读取所选文件");
+        return;
+      }
+      final cookie = _normalizeCookieInput(content);
+      if (cookie.isEmpty) {
+        SmartDialog.showToast("Cookie 文件内容为空");
+        return;
+      }
+      HuyaAccountService.instance.setCookie(cookie);
+      SmartDialog.showToast("已从文件导入虎牙 Cookie");
+    } catch (e) {
+      SmartDialog.showToast("导入 Cookie 失败：$e");
+    }
+  }
+
+  Future<void> clearHuyaCookie() async {
+    if (HuyaAccountService.instance.hasCookie.value) {
+      var result =
+          await Utils.showAlertDialog("确定要清除自定义虎牙 Cookie 吗？", title: "清除配置");
+      if (result) {
+        HuyaAccountService.instance.clearCookie();
+        SmartDialog.showToast("已清除虎牙 Cookie，将使用匿名播放");
+      }
+    }
+  }
+
+  String getHuyaCookieSummaryText() {
+    douyinCookieCountdownTick.value;
+    final account = HuyaAccountService.instance;
+    account.hasCookie.value;
+    final cookie = account.cookie;
+    if (cookie.isEmpty) {
+      return "无需登录即可观看；配置 Cookie 可解锁会员清晰度";
+    }
+    final expiry = account.cookieExpiresAt;
+    if (expiry == null) {
+      return "已配置 Cookie（${cookie.length} 字符），有效期无法判断";
+    }
+    final remain = expiry.difference(DateTime.now());
+    if (remain.isNegative) {
+      return "已配置 Cookie（${cookie.length} 字符），预计有效期已过";
+    }
+    return "已配置 Cookie（${cookie.length} 字符），预计剩余 ${_formatDurationShort(remain)}";
   }
 
   Future<void> clearKuaishouCookie() async {

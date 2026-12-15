@@ -332,18 +332,17 @@ class AccountController extends GetxController {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (Platform.isAndroid || Platform.isIOS)
-            ListTile(
-              leading: const Icon(Icons.qr_code_2),
-              title: const Text("扫码登录"),
-              subtitle: const Text("用快手APP扫码确认，自动换取直播 Cookie，无需定期手动更新"),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () {
-                Get.back();
-                Get.toNamed(RoutePath.kKuaishouQRLogin);
-              },
-            ),
-          if (Platform.isAndroid || Platform.isIOS)
+          ListTile(
+            leading: const Icon(Icons.qr_code_2),
+            title: const Text("扫码登录"),
+            subtitle: const Text("用快手APP扫码确认，自动换取直播 Cookie，无需定期手动更新"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Get.back();
+              Get.toNamed(RoutePath.kKuaishouQRLogin);
+            },
+          ),
+          if (canUseInAppWebLogin)
             ListTile(
               leading: const Icon(Icons.account_circle_outlined),
               title: const Text("Web登录"),
@@ -424,7 +423,10 @@ class AccountController extends GetxController {
     );
   }
 
-  bool get canUseKuaishouWebLogin => Platform.isAndroid || Platform.isIOS;
+  bool get canUseKuaishouWebLogin => !Platform.isLinux;
+
+  /// flutter_inappwebview 无 Linux 原生实现，内嵌网页登录仅限其余平台
+  bool get canUseInAppWebLogin => !Platform.isLinux;
 
   void kuaishouWebLogin() {
     Get.toNamed(RoutePath.kKuaishouWebLogin);
@@ -441,7 +443,7 @@ class AccountController extends GetxController {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (Platform.isAndroid || Platform.isIOS)
+          if (canUseInAppWebLogin)
             ListTile(
               leading: const Icon(Icons.qr_code_scanner),
               title: const Text("App 内网页登录"),

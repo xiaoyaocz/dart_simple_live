@@ -9,6 +9,7 @@ import 'package:simple_live_tv_app/app/utils.dart';
 import 'package:simple_live_tv_app/modules/account/douyu/qr_login_controller.dart';
 import 'package:simple_live_tv_app/modules/account/douyu/qr_login_page.dart';
 import 'package:simple_live_tv_app/routes/app_navigation.dart';
+import 'package:simple_live_tv_app/routes/route_path.dart';
 import 'package:simple_live_tv_app/services/bilibili_account_service.dart';
 import 'package:simple_live_tv_app/services/douyu_account_service.dart';
 import 'package:simple_live_tv_app/services/douyin_account_service.dart';
@@ -395,15 +396,19 @@ class SettingsController extends BaseController
     final account = KuaishouAccountService.instance;
     final action = await Utils.showOptionDialog<String>(
       [
+        "扫码登录",
         "编辑或导入 Cookie",
         if (account.hasCookie.value) "查看当前 Cookie",
         if (account.hasCookie.value) "导出到剪贴板",
         if (account.hasCookie.value) "清除 Cookie",
       ],
-      "编辑或导入 Cookie",
+      "扫码登录",
       title: "快手账号",
     );
     switch (action) {
+      case "扫码登录":
+        await Get.toNamed(RoutePath.kKuaishouQRLogin);
+        break;
       case "编辑或导入 Cookie":
         await _editKuaishouCookie();
         break;

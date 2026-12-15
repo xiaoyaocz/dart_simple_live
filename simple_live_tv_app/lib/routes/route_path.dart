@@ -31,6 +31,9 @@ class RoutePath {
   /// 哔哩哔哩登录
   static const kBiliBiliQRLogin = "/bilibili/qr_login";
 
+  /// 快手二维码登录
+  static const kKuaishouQRLogin = "/kuaishou/qr_login";
+
   /// 设置
   static const kSettings = "/settings";
 

@@ -334,6 +334,17 @@ class AccountController extends GetxController {
         children: [
           if (Platform.isAndroid || Platform.isIOS)
             ListTile(
+              leading: const Icon(Icons.qr_code_2),
+              title: const Text("扫码登录"),
+              subtitle: const Text("用快手APP扫码确认，自动换取直播 Cookie，无需定期手动更新"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                Get.toNamed(RoutePath.kKuaishouQRLogin);
+              },
+            ),
+          if (Platform.isAndroid || Platform.isIOS)
+            ListTile(
               leading: const Icon(Icons.account_circle_outlined),
               title: const Text("Web登录"),
               subtitle: const Text("登录快手网页后自动读取 Cookie"),
@@ -430,6 +441,17 @@ class AccountController extends GetxController {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (Platform.isAndroid || Platform.isIOS)
+            ListTile(
+              leading: const Icon(Icons.qr_code_scanner),
+              title: const Text("App 内网页登录"),
+              subtitle: const Text("在内置浏览器登录虎牙，自动保存 Cookie，解锁会员清晰度"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                Get.toNamed(RoutePath.kHuyaWebLogin);
+              },
+            ),
           ListTile(
             leading: const Icon(Icons.open_in_browser),
             title: const Text("浏览器登录后粘贴 Cookie"),

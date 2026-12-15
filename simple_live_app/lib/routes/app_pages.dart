@@ -43,6 +43,10 @@ import 'package:simple_live_app/modules/mine/account/bilibili/qr_login_page.dart
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/douyin/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/huya/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/huya/web_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/kuaishou/qr_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/kuaishou/qr_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/douyin/web_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/kuaishou/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/kuaishou/web_login_page.dart';
@@ -286,6 +290,22 @@ class AppPages {
       page: () => const KuaishouWebLoginPage(),
       bindings: [
         BindingsBuilder.put(() => KuaishouWebLoginController()),
+      ],
+    ),
+    //虎牙Web登录
+    GetPage(
+      name: RoutePath.kHuyaWebLogin,
+      page: () => const HuyaWebLoginPage(),
+      bindings: [
+        BindingsBuilder.put(() => HuyaWebLoginController()),
+      ],
+    ),
+    //快手二维码登录
+    GetPage(
+      name: RoutePath.kKuaishouQRLogin,
+      page: () => const KuaishouQRLoginPage(),
+      bindings: [
+        BindingsBuilder.put(() => KuaishouQRLoginController()),
       ],
     ),
     // 数据同步

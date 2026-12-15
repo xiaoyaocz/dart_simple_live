@@ -72,6 +72,12 @@ class RoutePath {
   /// 快手 Web登录
   static const kKuaishouWebLogin = "/settings/account/kuaishou/web_login";
 
+  /// 虎牙 Web登录
+  static const kHuyaWebLogin = "/settings/account/huya/web_login";
+
+  /// 快手二维码登录
+  static const kKuaishouQRLogin = "/settings/account/kuaishou/qr_login";
+
   /// 数据同步
   static const kLocalSync = "/local_sync";
 

@@ -143,7 +143,16 @@ class KuaishouPassport {
   }
 
   /// 用 qrToken 换取登录态，返回可直接注入的 Cookie 串
+  ///
+  /// 完整链路（浏览器抓包逆向确认）：
+  /// 1. qr/callback 换 passToken/did/userId 等 Cookie
+  /// 2. GET live.kuaishou.com 首页补齐 bfb1s/clientid/client_key/kpn
+  /// 3. POST id.kuaishou.com/pass/kuaishou/login/passToken（body sid，passToken 走 Cookie）
+  ///    换 authToken
+  /// 4. POST live.kuaishou.com/rest/infra/sts?authToken=..&sid=..
+  ///    下发 kuaishou.live.web_st/web_ph（弹幕与直播间接口的凭证）
   Future<String> exchangeCallback(String qrToken) async {
+    final jar = <String, String>{};
     late Response response;
     try {
       response = await _dio.post(
@@ -161,11 +170,92 @@ class KuaishouPassport {
     if (response.statusCode != 200) {
       throw CoreError("快手登录回调请求失败：HTTP ${response.statusCode}");
     }
-    final cookie = _collectSetCookies(response);
-    if (cookie.isEmpty) {
+    _mergeSetCookies(jar, response);
+    if (!jar.containsKey("passToken")) {
       throw CoreError("快手登录回调未返回登录态 Cookie");
     }
-    return cookie;
+
+    // 访问直播首页，补齐 live 域基础 Cookie
+    try {
+      final homepage = await _dio.get(
+        "https://live.kuaishou.com/",
+        options: Options(responseType: ResponseType.plain, receiveTimeout: _shortTimeout),
+      );
+      _mergeSetCookies(jar, homepage);
+    } on DioException catch (e) {
+      throw CoreError("访问快手直播首页失败：${e.message}");
+    }
+
+    // passToken 兑换 authToken
+    final authToken = await _exchangeAuthToken(jar);
+
+    // authToken 换取 live web_st
+    await _exchangeSts(jar, authToken);
+    return jar.entries.map((e) => "${e.key}=${e.value}").join("; ");
+  }
+
+  /// POST id.kuaishou.com/pass/kuaishou/login/passToken 获取 authToken
+  Future<String> _exchangeAuthToken(Map<String, String> jar) async {
+    final cookieHeader = _jarCookieHeader(jar, [
+      "did",
+      "passToken",
+      "userId",
+      "kpn",
+    ]);
+    late Response response;
+    try {
+      response = await _dio.post(
+        "$_host/pass/kuaishou/login/passToken",
+        data: {"sid": sid},
+        options: Options(
+          responseType: ResponseType.json,
+          headers: {"cookie": cookieHeader},
+          receiveTimeout: _shortTimeout,
+        ),
+      );
+    } on DioException catch (e) {
+      throw CoreError("快手登录态换 authToken 失败：${e.message}");
+    }
+    final data = response.data;
+    if (data is! Map || data["result"] != 1) {
+      throw CoreError(_errMsg(data, "快手登录态校验失败，请重新扫码"));
+    }
+    final authToken = data["authToken"]?.toString() ?? "";
+    if (authToken.isEmpty) {
+      throw CoreError("快手登录态未返回 authToken，请重新扫码");
+    }
+    return authToken;
+  }
+
+  /// POST live.kuaishou.com/rest/infra/sts 下发 web_st/web_ph
+  Future<void> _exchangeSts(Map<String, String> jar, String authToken) async {
+    late Response response;
+    try {
+      response = await _dio.post(
+        "https://live.kuaishou.com/rest/infra/sts",
+        queryParameters: {"authToken": authToken, "sid": sid},
+        options: Options(
+          responseType: ResponseType.json,
+          headers: {
+            "cookie": _jarCookieHeader(jar, [
+              "did",
+              "passToken",
+              "userId",
+              "kpn",
+              "clientid",
+              "client_key",
+            ]),
+          },
+          receiveTimeout: _shortTimeout,
+        ),
+      );
+    } on DioException catch (e) {
+      throw CoreError("快手 web_st 换取失败：${e.message}");
+    }
+    _mergeSetCookies(jar, response);
+    if (!jar.containsKey("kuaishou.live.web_st")) {
+      throw CoreError("快手 web_st 换取失败：接口未下发凭证");
+    }
   }
 
   // ---- 内部实现 ----
@@ -232,9 +322,8 @@ class KuaishouPassport {
     return fallback;
   }
 
-  /// 汇总响应 Set-Cookie 为 "k=v; k2=v2" 串
-  String _collectSetCookies(Response response) {
-    final values = <String, String>{};
+  /// 汇总响应 Set-Cookie 进 jar（同名后者覆盖）
+  void _mergeSetCookies(Map<String, String> jar, Response response) {
     final raw = response.headers["set-cookie"];
     for (final line in raw ?? const <String>[]) {
       final first = line.split(";").first;
@@ -245,9 +334,16 @@ class KuaishouPassport {
       final name = first.substring(0, idx).trim();
       final value = first.substring(idx + 1).trim();
       if (name.isNotEmpty && value.isNotEmpty) {
-        values.putIfAbsent(name, () => value);
+        jar[name] = value;
       }
     }
-    return values.entries.map((e) => "${e.key}=${e.value}").join("; ");
+  }
+
+  /// 从 jar 按给定顺序拼 Cookie 请求头（jar 里有但不在此列的不发送）
+  String _jarCookieHeader(Map<String, String> jar, List<String> names) {
+    return names
+        .where(jar.containsKey)
+        .map((name) => "$name=${jar[name]}")
+        .join("; ");
   }
 }

@@ -64,6 +64,7 @@ class AccountController extends GetxController {
   }
 
   void bilibiliLogin() {
+    final hasCookie = BiliBiliAccountService.instance.cookie.isNotEmpty;
     Utils.showBottomSheet(
       title: "登录哔哩哔哩",
       child: Column(
@@ -93,6 +94,20 @@ class AccountController extends GetxController {
             },
           ),
           ListTile(
+            leading: const Icon(Icons.open_in_browser),
+            title: const Text("浏览器登录后粘贴 Cookie"),
+            subtitle: const Text("使用系统浏览器打开B站，登录后回到这里粘贴完整 Cookie"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              Get.back();
+              await openInBrowserThenConfigCookie(
+                url: "https://passport.bilibili.com/login",
+                platformName: "哔哩哔哩",
+                onConfig: doBiliBiliCookieLogin,
+              );
+            },
+          ),
+          ListTile(
             leading: const Icon(Icons.edit_outlined),
             title: const Text("Cookie登录"),
             subtitle: const Text("手动输入Cookie登录"),
@@ -102,6 +117,64 @@ class AccountController extends GetxController {
               doBiliBiliCookieLogin();
             },
           ),
+          if (hasCookie)
+            ListTile(
+              leading: const Icon(Icons.visibility_outlined),
+              title: const Text("查看当前 Cookie"),
+              subtitle: const Text("可直接查看当前保存内容"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                showCurrentPlatformCookie(
+                  platformName: "哔哩哔哩",
+                  cookieGetter: () => BiliBiliAccountService.instance.cookie,
+                );
+              },
+            ),
+          if (hasCookie)
+            ListTile(
+              leading: const Icon(Icons.copy_all_outlined),
+              title: const Text("导出到剪贴板"),
+              subtitle: const Text("复制当前 Cookie 文本"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                exportPlatformCookieToClipboard(
+                  platformName: "哔哩哔哩",
+                  cookieGetter: () => BiliBiliAccountService.instance.cookie,
+                );
+              },
+            ),
+          if (Platform.isAndroid || Platform.isIOS)
+            ListTile(
+              leading: const Icon(Icons.file_open_outlined),
+              title: const Text("从文件导入 Cookie"),
+              subtitle: const Text("选择电脑传到手机上的 txt/cookie 文件"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                Get.back();
+                await importCookieFromFile(
+                  platformName: "哔哩哔哩",
+                  onSave: (cookie) => BiliBiliAccountService.instance
+                    ..setCookie(cookie)
+                    ..loadUserInfo(),
+                );
+              },
+            ),
+          if (hasCookie)
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text("清除 Cookie"),
+              subtitle: const Text("清除后恢复未登录状态"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                Get.back();
+                if (await Utils.showAlertDialog("确定要清除哔哩哔哩 Cookie 吗？",
+                    title: "清除配置")) {
+                  BiliBiliAccountService.instance.logout();
+                  SmartDialog.showToast("已清除哔哩哔哩 Cookie");
+                }              },
+            ),
         ],
       ),
     );
@@ -153,6 +226,20 @@ class AccountController extends GetxController {
             },
           ),
           ListTile(
+            leading: const Icon(Icons.open_in_browser),
+            title: const Text("浏览器登录后粘贴 Cookie"),
+            subtitle: const Text("使用系统浏览器打开斗鱼，登录后回到这里粘贴完整 Cookie"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              Get.back();
+              await openInBrowserThenConfigCookie(
+                url: "https://www.douyu.com",
+                platformName: "斗鱼",
+                onConfig: _showDouyuCookieDialog,
+              );
+            },
+          ),
+          ListTile(
             leading: const Icon(Icons.edit_outlined),
             title: const Text("手动配置 Cookie"),
             subtitle: const Text("粘贴 www.douyu.com 的完整 Cookie"),
@@ -162,6 +249,49 @@ class AccountController extends GetxController {
               _showDouyuCookieDialog();
             },
           ),
+          if (hasCookie)
+            ListTile(
+              leading: const Icon(Icons.visibility_outlined),
+              title: const Text("查看当前 Cookie"),
+              subtitle: const Text("可直接查看当前保存内容"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                showCurrentPlatformCookie(
+                  platformName: "斗鱼",
+                  cookieGetter: () => DouyuAccountService.instance.cookie,
+                );
+              },
+            ),
+          if (hasCookie)
+            ListTile(
+              leading: const Icon(Icons.copy_all_outlined),
+              title: const Text("导出到剪贴板"),
+              subtitle: const Text("复制当前 Cookie 文本"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () {
+                Get.back();
+                exportPlatformCookieToClipboard(
+                  platformName: "斗鱼",
+                  cookieGetter: () => DouyuAccountService.instance.cookie,
+                );
+              },
+            ),
+          if (Platform.isAndroid || Platform.isIOS)
+            ListTile(
+              leading: const Icon(Icons.file_open_outlined),
+              title: const Text("从文件导入 Cookie"),
+              subtitle: const Text("选择电脑传到手机上的 txt/cookie 文件"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () async {
+                Get.back();
+                await importCookieFromFile(
+                  platformName: "斗鱼",
+                  onSave: (cookie) =>
+                      DouyuAccountService.instance.setCookie(cookie),
+                );
+              },
+            ),
           if (hasCookie)
             ListTile(
               leading: const Icon(Icons.delete_outline),
@@ -243,6 +373,16 @@ class AccountController extends GetxController {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          ListTile(
+            leading: const Icon(Icons.qr_code_2),
+            title: const Text("扫码登录"),
+            subtitle: const Text("打开抖音网页登录页（自带二维码），扫码后自动保存 Cookie"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Get.back();
+              Get.toNamed(RoutePath.kDouyinWebLogin);
+            },
+          ),
           if (!Platform.isAndroid && !Platform.isIOS)
             ListTile(
               leading: const Icon(Icons.open_in_browser),
@@ -620,6 +760,103 @@ class AccountController extends GetxController {
       SmartDialog.showToast("无法打开系统浏览器，请手动打开 www.huya.com 后粘贴 Cookie");
     }
     doHuyaCookieConfig();
+  }
+
+  /// 打开系统浏览器登录后回到应用配置 Cookie（通用壳，B站/斗鱼等复用）
+  Future<void> openInBrowserThenConfigCookie({
+    required String url,
+    required String platformName,
+    required VoidCallback onConfig,
+  }) async {
+    try {
+      final opened = await launchUrlString(
+        url,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!opened) {
+        SmartDialog.showToast("无法打开系统浏览器，请手动打开 $url 后粘贴 Cookie");
+      }
+    } catch (_) {
+      SmartDialog.showToast("无法打开系统浏览器，请手动打开 $url 后粘贴 Cookie");
+    }
+    onConfig();
+  }
+
+  /// 从文件读取 Cookie 的通用流程（移动端），B站/斗鱼等复用
+  Future<void> importCookieFromFile({
+    required String platformName,
+    required void Function(String cookie) onSave,
+  }) async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        allowMultiple: false,
+        type: FileType.any,
+        withData: true,
+      );
+      if (picked == null || picked.files.isEmpty) {
+        return;
+      }
+      final file = picked.files.single;
+      String content;
+      if (file.bytes != null) {
+        content = utf8.decode(file.bytes!, allowMalformed: true);
+      } else if (file.path != null && file.path!.isNotEmpty) {
+        content = await File(file.path!).readAsString();
+      } else {
+        SmartDialog.showToast("无法读取所选文件");
+        return;
+      }
+      final cookie = _normalizeCookieInput(content);
+      if (cookie.isEmpty) {
+        SmartDialog.showToast("Cookie 文件内容为空");
+        return;
+      }
+      onSave(cookie);
+      SmartDialog.showToast("已从文件导入$platformName Cookie");
+    } catch (e) {
+      SmartDialog.showToast("导入 Cookie 失败：$e");
+    }
+  }
+
+  /// 通用"查看当前 Cookie"弹窗
+  void showCurrentPlatformCookie({
+    required String platformName,
+    required String Function() cookieGetter,
+  }) {
+    final cookie = cookieGetter();
+    if (cookie.isEmpty) {
+      SmartDialog.showToast("当前没有自定义$platformName Cookie");
+      return;
+    }
+    Get.dialog(
+      AlertDialog(
+        title: Text("当前$platformName Cookie"),
+        content: SingleChildScrollView(child: SelectableText(cookie)),
+        actions: [
+          TextButton(onPressed: () => Get.back(), child: const Text("关闭")),
+          TextButton(
+            onPressed: () {
+              Utils.copyToClipboard(cookie);
+              Get.back();
+            },
+            child: const Text("复制"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 通用"导出 Cookie 到剪贴板"
+  void exportPlatformCookieToClipboard({
+    required String platformName,
+    required String Function() cookieGetter,
+  }) {
+    final cookie = cookieGetter();
+    if (cookie.isEmpty) {
+      SmartDialog.showToast("当前没有自定义$platformName Cookie");
+      return;
+    }
+    Utils.copyToClipboard(cookie);
   }
 
   Future<void> importHuyaCookieFromFile() async {

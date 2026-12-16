@@ -67,17 +67,26 @@ class InAppDouyuWebLoginPage extends GetView<DouyuWebLoginController> {
               onProgressChanged: controller.onProgressChanged,
               initialSettings: InAppWebViewSettings(
                 userAgent: controller.userAgent,
-                useShouldOverrideUrlLoading: true,
-                javaScriptCanOpenWindowsAutomatically: true,
-                supportMultipleWindows: true,
+                // Windows 端 flutter_inappwebview 对 useShouldOverrideUrlLoading
+                // （无回调时导航挂起）与 supportMultipleWindows/onCreateWindow
+                // （触发 window.open 会挂死）实现不完整，开启会导致页面白屏，
+                // 仅移动端开启
+                useShouldOverrideUrlLoading:
+                    Platform.isAndroid || Platform.isIOS,
+                javaScriptCanOpenWindowsAutomatically:
+                    Platform.isAndroid || Platform.isIOS,
+                supportMultipleWindows: Platform.isAndroid || Platform.isIOS,
               ),
-              onCreateWindow: (webController, createWindowAction) async {
-                final url = createWindowAction.request.url;
-                if (url != null) {
-                  await webController.loadUrl(urlRequest: URLRequest(url: url));
-                }
-                return false;
-              },
+              onCreateWindow: (Platform.isAndroid || Platform.isIOS)
+                  ? (webController, createWindowAction) async {
+                      final url = createWindowAction.request.url;
+                      if (url != null) {
+                        await webController
+                            .loadUrl(urlRequest: URLRequest(url: url));
+                      }
+                      return false;
+                    }
+                  : null,
             ),
           ),
         ],

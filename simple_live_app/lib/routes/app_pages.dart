@@ -41,9 +41,13 @@ import 'package:simple_live_app/modules/mine/account/account_page.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/qr_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/qr_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/bilibili/web_login_linux.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/douyin/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/douyin/web_login_linux.dart';
+import 'package:simple_live_app/modules/mine/account/douyu/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/douyu/web_login_linux.dart';
+import 'package:simple_live_app/modules/mine/account/douyu/web_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_linux.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_page.dart';
@@ -268,7 +272,13 @@ class AppPages {
       name: RoutePath.kBiliBiliWebLogin,
       page: () => const BiliBiliWebLoginPage(),
       bindings: [
-        BindingsBuilder.put(() => BiliBiliWebLoginController()),
+        BindingsBuilder(() {
+          if (Platform.isLinux) {
+            Get.put<BiliBiliWebLoginControllerLinux>(BiliBiliWebLoginControllerLinux());
+          } else {
+            Get.put<BiliBiliWebLoginController>(BiliBiliWebLoginController());
+          }
+        }),
       ],
     ),
     //哔哩哔哩二维码登录
@@ -318,6 +328,20 @@ class AppPages {
             Get.put<HuyaWebLoginControllerLinux>(HuyaWebLoginControllerLinux());
           } else {
             Get.put<HuyaWebLoginController>(HuyaWebLoginController());
+          }
+        }),
+      ],
+    ),
+    //斗鱼Web登录
+    GetPage(
+      name: RoutePath.kDouyuWebLogin,
+      page: () => const DouyuWebLoginPage(),
+      bindings: [
+        BindingsBuilder(() {
+          if (Platform.isLinux) {
+            Get.put<DouyuWebLoginControllerLinux>(DouyuWebLoginControllerLinux());
+          } else {
+            Get.put<DouyuWebLoginController>(DouyuWebLoginController());
           }
         }),
       ],

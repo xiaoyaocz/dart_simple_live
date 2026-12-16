@@ -75,6 +75,9 @@ class RoutePath {
   /// 虎牙 Web登录
   static const kHuyaWebLogin = "/settings/account/huya/web_login";
 
+  /// 斗鱼 Web登录
+  static const kDouyuWebLogin = "/settings/account/douyu/web_login";
+
   /// 快手二维码登录
   static const kKuaishouQRLogin = "/settings/account/kuaishou/qr_login";
 

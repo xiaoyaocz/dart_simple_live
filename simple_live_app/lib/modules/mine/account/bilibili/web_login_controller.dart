@@ -35,7 +35,10 @@ class BiliBiliWebLoginController extends BaseController {
     try {
       var cookies =
           await cookieManager.getCookies(url: WebUri("https://bilibili.com"));
-      if (cookies.isEmpty) {
+      // 必须拿到 SESSDATA 才算登录态，避免访问过 m/www.bilibili.com
+      // 但尚未登录时误保存不完整 Cookie 并关闭页面
+      if (cookies.isEmpty ||
+          !cookies.any((e) => e.name == "SESSDATA" && e.value.isNotEmpty)) {
         return false;
       }
       var cookieStr = cookies.map((e) => "${e.name}=${e.value}").join(";");

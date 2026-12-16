@@ -170,9 +170,22 @@ class KuaishouPassport {
     if (response.statusCode != 200) {
       throw CoreError("快手登录回调请求失败：HTTP ${response.statusCode}");
     }
+    final callbackData = response.data;
+    if (callbackData is Map &&
+        callbackData["result"] != null &&
+        callbackData["result"] != 1) {
+      throw CoreError(_errMsg(callbackData, "快手登录确认失败，请重新扫码"));
+    }
     _mergeSetCookies(jar, response);
+    // 少数情况下 passToken 不在 Set-Cookie 而在响应体里
+    if (!jar.containsKey("passToken") && callbackData is Map) {
+      final token = callbackData["passToken"]?.toString() ?? "";
+      if (token.isNotEmpty) {
+        jar["passToken"] = token;
+      }
+    }
     if (!jar.containsKey("passToken")) {
-      throw CoreError("快手登录回调未返回登录态 Cookie");
+      throw CoreError("快手登录回调未返回登录态 Cookie，请重新扫码");
     }
 
     // 访问直播首页，补齐 live 域基础 Cookie
@@ -187,15 +200,21 @@ class KuaishouPassport {
     }
 
     // passToken 兑换 authToken
-    final authToken = await _exchangeAuthToken(jar);
+    final tokenInfo = await _exchangeAuthToken(jar);
 
     // authToken 换取 live web_st
-    await _exchangeSts(jar, authToken);
+    await _exchangeSts(jar, tokenInfo["authToken"]!, tokenInfo["stsUrl"] ?? "");
     return jar.entries.map((e) => "${e.key}=${e.value}").join("; ");
   }
 
   /// POST id.kuaishou.com/pass/kuaishou/login/passToken 获取 authToken
-  Future<String> _exchangeAuthToken(Map<String, String> jar) async {
+  ///
+  /// 响应是 passport SDK 的原始格式，字段名带 sid 前缀，例如
+  /// `kuaishou.live.web.at`（SDK 内部再映射成 authToken），同时附带
+  /// stsUrl 指向下发 web_st 的接口。
+  Future<Map<String, String>> _exchangeAuthToken(
+    Map<String, String> jar,
+  ) async {
     final cookieHeader = _jarCookieHeader(jar, [
       "did",
       "passToken",
@@ -216,23 +235,48 @@ class KuaishouPassport {
     } on DioException catch (e) {
       throw CoreError("快手登录态换 authToken 失败：${e.message}");
     }
+    _mergeSetCookies(jar, response);
     final data = response.data;
     if (data is! Map || data["result"] != 1) {
       throw CoreError(_errMsg(data, "快手登录态校验失败，请重新扫码"));
     }
-    final authToken = data["authToken"]?.toString() ?? "";
+    var authToken = data["authToken"]?.toString() ?? "";
+    if (authToken.isEmpty) {
+      authToken = data["$sid.at"]?.toString() ?? "";
+    }
+    if (authToken.isEmpty) {
+      // 兼容不同 sid 前缀或字段改名
+      for (final entry in data.entries) {
+        if (entry.key.toString().endsWith(".at") &&
+            entry.value != null &&
+            entry.value.toString().isNotEmpty) {
+          authToken = entry.value.toString();
+          break;
+        }
+      }
+    }
     if (authToken.isEmpty) {
       throw CoreError("快手登录态未返回 authToken，请重新扫码");
     }
-    return authToken;
+    return {
+      "authToken": authToken,
+      "stsUrl": data["stsUrl"]?.toString() ?? "",
+    };
   }
 
   /// POST live.kuaishou.com/rest/infra/sts 下发 web_st/web_ph
-  Future<void> _exchangeSts(Map<String, String> jar, String authToken) async {
+  Future<void> _exchangeSts(
+    Map<String, String> jar,
+    String authToken,
+    String stsUrl,
+  ) async {
+    final url = stsUrl.isNotEmpty
+        ? stsUrl
+        : "https://live.kuaishou.com/rest/infra/sts";
     late Response response;
     try {
       response = await _dio.post(
-        "https://live.kuaishou.com/rest/infra/sts",
+        url,
         queryParameters: {"authToken": authToken, "sid": sid},
         options: Options(
           responseType: ResponseType.json,
@@ -253,7 +297,18 @@ class KuaishouPassport {
       throw CoreError("快手 web_st 换取失败：${e.message}");
     }
     _mergeSetCookies(jar, response);
-    if (!jar.containsKey("kuaishou.live.web_st")) {
+    // 正常情况下 web_st 通过 Set-Cookie 下发；若只在响应体里也兜底接住
+    final stKey = "${sid}_st";
+    if (!jar.containsKey(stKey)) {
+      final data = response.data;
+      if (data is Map) {
+        final bodySt = data[stKey]?.toString() ?? "";
+        if (bodySt.isNotEmpty) {
+          jar[stKey] = bodySt;
+        }
+      }
+    }
+    if (!jar.containsKey(stKey)) {
       throw CoreError("快手 web_st 换取失败：接口未下发凭证");
     }
   }

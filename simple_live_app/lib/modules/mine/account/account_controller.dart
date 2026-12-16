@@ -295,13 +295,13 @@ class AccountController extends GetxController {
           if (hasCookie)
             ListTile(
               leading: const Icon(Icons.delete_outline),
-              title: const Text("退出登录"),
+              title: const Text("清除 Cookie"),
               subtitle: const Text("清除 Cookie 与续期凭据，恢复匿名播放"),
               trailing: const Icon(Icons.chevron_right),
               onTap: () {
                 Get.back();
                 DouyuAccountService.instance.clearCookie();
-                SmartDialog.showToast("已退出斗鱼账号，将使用匿名播放");
+                SmartDialog.showToast("已清除斗鱼 Cookie，将使用匿名播放");
               },
             ),
         ],

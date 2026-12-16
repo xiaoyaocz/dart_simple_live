@@ -71,16 +71,6 @@ class AccountController extends GetxController {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: const Icon(Icons.account_circle_outlined),
-            title: const Text("App 内网页登录"),
-            subtitle: const Text("在内置浏览器登录B站，自动保存 Cookie"),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              Get.back();
-              Get.toNamed(RoutePath.kBiliBiliWebLogin);
-            },
-          ),
-          ListTile(
             leading: const Icon(Icons.qr_code),
             title: const Text("扫码登录"),
             subtitle: const Text("使用哔哩哔哩APP扫描二维码登录"),
@@ -88,6 +78,16 @@ class AccountController extends GetxController {
             onTap: () {
               Get.back();
               Get.toNamed(RoutePath.kBiliBiliQRLogin);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.account_circle_outlined),
+            title: const Text("App 内网页登录"),
+            subtitle: const Text("在内置浏览器登录B站，自动保存 Cookie"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Get.back();
+              Get.toNamed(RoutePath.kBiliBiliWebLogin);
             },
           ),
           ListTile(
@@ -205,16 +205,6 @@ class AccountController extends GetxController {
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: const Icon(Icons.account_circle_outlined),
-            title: const Text("App 内网页登录"),
-            subtitle: const Text("在内置浏览器登录斗鱼，自动保存并续期 Cookie"),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              Get.back();
-              Get.toNamed(RoutePath.kDouyuWebLogin);
-            },
-          ),
-          ListTile(
             leading: const Icon(Icons.qr_code_2),
             title: const Text("扫码登录"),
             subtitle: const Text(
@@ -229,6 +219,16 @@ class AccountController extends GetxController {
                 // 直接 Get.to 不会执行任何 binding，必须在这里补上。
                 binding: BindingsBuilder.put(() => DouyuQRLoginController()),
               );
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.account_circle_outlined),
+            title: const Text("App 内网页登录"),
+            subtitle: const Text("在内置浏览器登录斗鱼，自动保存并续期 Cookie"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Get.back();
+              Get.toNamed(RoutePath.kDouyuWebLogin);
             },
           ),
           ListTile(
@@ -303,10 +303,15 @@ class AccountController extends GetxController {
               title: const Text("清除 Cookie"),
               subtitle: const Text("清除 Cookie 与续期凭据，恢复匿名播放"),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () {
+              onTap: () async {
                 Get.back();
-                DouyuAccountService.instance.clearCookie();
-                SmartDialog.showToast("已清除斗鱼 Cookie，将使用匿名播放");
+                final result = await Utils.showAlertDialog(
+                    "确定要清除斗鱼 Cookie 吗？",
+                    title: "清除配置");
+                if (result) {
+                  DouyuAccountService.instance.clearCookie();
+                  SmartDialog.showToast("已清除斗鱼 Cookie，将使用匿名播放");
+                }
               },
             ),
         ],
@@ -382,6 +387,16 @@ class AccountController extends GetxController {
             leading: const Icon(Icons.qr_code_2),
             title: const Text("扫码登录"),
             subtitle: const Text("打开抖音网页登录页（自带二维码），扫码后自动保存 Cookie"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Get.back();
+              Get.toNamed(RoutePath.kDouyinWebLogin);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.account_circle_outlined),
+            title: const Text("App 内网页登录"),
+            subtitle: const Text("在内置浏览器登录抖音，自动保存 Cookie"),
             trailing: const Icon(Icons.chevron_right),
             onTap: () {
               Get.back();

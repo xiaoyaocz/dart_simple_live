@@ -284,9 +284,14 @@ class AppPages {
       name: RoutePath.kDouyinWebLogin,
       page: () => const DouyinWebLoginPage(),
       bindings: [
-        BindingsBuilder.put(() => Platform.isLinux
-            ? DouyinWebLoginControllerLinux()
-            : DouyinWebLoginController()),
+        BindingsBuilder(() {
+          // 三元表达式会被推断为公共父类类型导致 GetX 注册错类型，必须显式泛型
+          if (Platform.isLinux) {
+            Get.put<DouyinWebLoginControllerLinux>(DouyinWebLoginControllerLinux());
+          } else {
+            Get.put<DouyinWebLoginController>(DouyinWebLoginController());
+          }
+        }),
       ],
     ),
     //快手Web登录
@@ -294,9 +299,13 @@ class AppPages {
       name: RoutePath.kKuaishouWebLogin,
       page: () => const KuaishouWebLoginPage(),
       bindings: [
-        BindingsBuilder.put(() => Platform.isLinux
-            ? KuaishouWebLoginControllerLinux()
-            : KuaishouWebLoginController()),
+        BindingsBuilder(() {
+          if (Platform.isLinux) {
+            Get.put<KuaishouWebLoginControllerLinux>(KuaishouWebLoginControllerLinux());
+          } else {
+            Get.put<KuaishouWebLoginController>(KuaishouWebLoginController());
+          }
+        }),
       ],
     ),
     //虎牙Web登录
@@ -304,9 +313,13 @@ class AppPages {
       name: RoutePath.kHuyaWebLogin,
       page: () => const HuyaWebLoginPage(),
       bindings: [
-        BindingsBuilder.put(() => Platform.isLinux
-            ? HuyaWebLoginControllerLinux()
-            : HuyaWebLoginController()),
+        BindingsBuilder(() {
+          if (Platform.isLinux) {
+            Get.put<HuyaWebLoginControllerLinux>(HuyaWebLoginControllerLinux());
+          } else {
+            Get.put<HuyaWebLoginController>(HuyaWebLoginController());
+          }
+        }),
       ],
     ),
     //快手二维码登录

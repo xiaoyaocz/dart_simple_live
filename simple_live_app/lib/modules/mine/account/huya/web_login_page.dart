@@ -42,14 +42,13 @@ class InAppHuyaWebLoginPage extends GetView<HuyaWebLoginController> {
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(3),
-          child: Obx(
-            () => LinearProgressIndicator(
-              minHeight: 3,
-              value: controller.progress.value >= 1
-                  ? null
-                  : controller.progress.value,
-            ),
-          ),
+          child: Obx(() {
+            final progress = controller.progress.value;
+            if (progress >= 1) {
+              return const SizedBox(height: 3);
+            }
+            return LinearProgressIndicator(minHeight: 3, value: progress);
+          }),
         ),
       ),
       body: Column(
@@ -83,6 +82,7 @@ class InAppHuyaWebLoginPage extends GetView<HuyaWebLoginController> {
           Expanded(
             child: InAppWebView(
               onWebViewCreated: controller.onWebViewCreated,
+              onLoadStart: controller.onLoadStart,
               onLoadStop: controller.onLoadStop,
               onProgressChanged: controller.onProgressChanged,
               onReceivedError: controller.onReceivedError,

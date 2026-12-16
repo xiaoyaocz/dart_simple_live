@@ -88,21 +88,34 @@ class InAppKuaishouWebLoginPage extends GetView<KuaishouWebLoginController> {
               onReceivedHttpError: controller.onReceivedHttpError,
               initialSettings: InAppWebViewSettings(
                 userAgent: controller.userAgent,
-                javaScriptEnabled: true,
-                domStorageEnabled: true,
-                databaseEnabled: true,
-                sharedCookiesEnabled: true,
-                thirdPartyCookiesEnabled: true,
-                javaScriptCanOpenWindowsAutomatically: true,
-                supportMultipleWindows: true,
+                // javaScriptEnabled/domStorageEnabled/databaseEnabled/
+                // sharedCookiesEnabled/thirdPartyCookiesEnabled 是 Android
+                // 专属标志，Windows 端 flutter_inappwebview 传入会崩溃
+                // （0xC0000005），仅移动端传入；桌面端 WebView2 默认已启用
+                // JS 与 DOM Storage，功能不受影响
+                javaScriptEnabled: Platform.isAndroid || Platform.isIOS,
+                domStorageEnabled: Platform.isAndroid || Platform.isIOS,
+                databaseEnabled: Platform.isAndroid || Platform.isIOS,
+                sharedCookiesEnabled: Platform.isAndroid || Platform.isIOS,
+                thirdPartyCookiesEnabled: Platform.isAndroid || Platform.isIOS,
+                // Windows 端 flutter_inappwebview 对 supportMultipleWindows/
+                // onCreateWindow 实现不完整，页面触发 window.open 会挂死，
+                // 仅移动端开启
+                javaScriptCanOpenWindowsAutomatically:
+                    Platform.isAndroid || Platform.isIOS,
+                supportMultipleWindows:
+                    Platform.isAndroid || Platform.isIOS,
               ),
-              onCreateWindow: (webController, createWindowAction) async {
-                final url = createWindowAction.request.url;
-                if (url != null) {
-                  await webController.loadUrl(urlRequest: URLRequest(url: url));
-                }
-                return false;
-              },
+              onCreateWindow: (Platform.isAndroid || Platform.isIOS)
+                  ? (webController, createWindowAction) async {
+                      final url = createWindowAction.request.url;
+                      if (url != null) {
+                        await webController
+                            .loadUrl(urlRequest: URLRequest(url: url));
+                      }
+                      return false;
+                    }
+                  : null,
             ),
           ),
         ],

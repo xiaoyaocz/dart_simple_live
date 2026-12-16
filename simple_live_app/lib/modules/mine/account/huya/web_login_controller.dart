@@ -15,6 +15,7 @@ class HuyaWebLoginController extends BaseController {
   final CookieManager cookieManager = CookieManager.instance();
   final progress = 0.0.obs;
   final checking = false.obs;
+  final errorMessage = "".obs;
 
   void onWebViewCreated(InAppWebViewController controller) {
     webViewController = controller;
@@ -27,12 +28,40 @@ class HuyaWebLoginController extends BaseController {
     progress.value = value / 100;
   }
 
+  void onLoadStart(InAppWebViewController controller, Uri? uri) {
+    progress.value = 0;
+    errorMessage.value = "";
+  }
+
   void onLoadStop(InAppWebViewController controller, Uri? uri) async {
     progress.value = 1;
     await saveCookie(silent: true);
   }
 
+  void onReceivedError(
+    InAppWebViewController controller,
+    WebResourceRequest request,
+    WebResourceError error,
+  ) {
+    if (request.isForMainFrame == true) {
+      progress.value = 1;
+      errorMessage.value = error.description;
+    }
+  }
+
+  void onReceivedHttpError(
+    InAppWebViewController controller,
+    WebResourceRequest request,
+    WebResourceResponse response,
+  ) {
+    if (request.isForMainFrame == true) {
+      progress.value = 1;
+      errorMessage.value = "HTTP ${response.statusCode ?? "-"}";
+    }
+  }
+
   Future<void> reload() async {
+    errorMessage.value = "";
     await webViewController?.reload();
   }
 

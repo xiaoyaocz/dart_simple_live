@@ -24,6 +24,7 @@ class InAppHuyaWebLoginPage extends GetView<HuyaWebLoginController> {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = Platform.isAndroid || Platform.isIOS;
     return Scaffold(
       appBar: AppBar(
         title: const Text("虎牙网页登录"),
@@ -61,24 +62,50 @@ class InAppHuyaWebLoginPage extends GetView<HuyaWebLoginController> {
               title: Text("在页面中登录虎牙账号（扫码/验证码均可），登录成功后会自动保存 Cookie，用于解锁会员清晰度挡位。"),
             ),
           ),
+          Obx(() {
+            final error = controller.errorMessage.value;
+            if (error.isEmpty) {
+              return const SizedBox.shrink();
+            }
+            return Material(
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: ListTile(
+                leading: const Icon(Icons.error_outline),
+                title: const Text("虎牙网页加载失败"),
+                subtitle: Text("$error\n请重试；仍无法打开时返回并选择 Cookie 登录。"),
+                trailing: TextButton(
+                  onPressed: controller.reload,
+                  child: const Text("重试"),
+                ),
+              ),
+            );
+          }),
           Expanded(
             child: InAppWebView(
               onWebViewCreated: controller.onWebViewCreated,
               onLoadStop: controller.onLoadStop,
               onProgressChanged: controller.onProgressChanged,
+              onReceivedError: controller.onReceivedError,
+              onReceivedHttpError: controller.onReceivedHttpError,
               initialSettings: InAppWebViewSettings(
                 userAgent: controller.userAgent,
-                useShouldOverrideUrlLoading: true,
-                javaScriptCanOpenWindowsAutomatically: true,
-                supportMultipleWindows: true,
+                // Windows 端 flutter_inappwebview 对 useShouldOverrideUrlLoading
+                // （无回调时导航挂起）与 supportMultipleWindows/onCreateWindow
+                // （触发 window.open 会挂死）实现不完整，仅移动端开启
+                useShouldOverrideUrlLoading: isMobile,
+                javaScriptCanOpenWindowsAutomatically: isMobile,
+                supportMultipleWindows: isMobile,
               ),
-              onCreateWindow: (webController, createWindowAction) async {
-                final url = createWindowAction.request.url;
-                if (url != null) {
-                  await webController.loadUrl(urlRequest: URLRequest(url: url));
-                }
-                return false;
-              },
+              onCreateWindow: isMobile
+                  ? (webController, createWindowAction) async {
+                      final url = createWindowAction.request.url;
+                      if (url != null) {
+                        await webController
+                            .loadUrl(urlRequest: URLRequest(url: url));
+                      }
+                      return false;
+                    }
+                  : null,
             ),
           ),
         ],

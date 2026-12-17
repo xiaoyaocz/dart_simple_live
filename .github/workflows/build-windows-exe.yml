@@ -1,0 +1,59 @@
+name: Build Windows EXE
+
+# 用法：把这个文件放到仓库的 .github/workflows/ 目录，推送到 GitHub 后
+# 在 Actions 页面手动点 "Run workflow"，跑完在 Artifacts 里下载 exe 压缩包。
+on:
+  workflow_dispatch:
+    inputs:
+      flutter_version:
+        description: "Flutter 版本（项目 .fvmrc 为 3.38.3）"
+        required: false
+        default: "3.38.3"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ github.event.inputs.flutter_version }}
+          channel: stable
+          cache: true
+
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+
+      - name: Restore packages
+        working-directory: simple_live_app
+        run: flutter pub get
+
+      - name: Build Windows release
+        working-directory: simple_live_app
+        run: flutter build windows --release
+
+      - name: Collect release folder
+        shell: pwsh
+        working-directory: simple_live_app
+        run: |
+          $release = "build\windows\x64\runner\Release"
+          if (-not (Test-Path $release)) {
+            $exe = Get-ChildItem -Path "build\windows" -Recurse -Filter "simple_live_app.exe" |
+                   Where-Object { $_.DirectoryName -like "*Release*" } | Select-Object -First 1
+            if ($exe) { $release = $exe.DirectoryName } else { throw "未找到编译产物 simple_live_app.exe" }
+          }
+          $version = (Select-String -Path "pubspec.yaml" -Pattern '^version:\s*([0-9][^+\s]*)').Matches[0].Groups[1].Value
+          $out = "SimpleLive-$version-windows-x64.zip"
+          Compress-Archive -Path "$release\*" -DestinationPath $out -CompressionLevel Optimal
+          "ZIP_PATH=$out" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-Item $out | Format-List Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimpleLive-windows-x64
+          path: simple_live_app/${{ env.ZIP_PATH }}
+          if-no-files-found: error

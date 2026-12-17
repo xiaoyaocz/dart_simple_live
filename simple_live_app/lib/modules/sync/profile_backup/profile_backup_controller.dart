@@ -18,7 +18,16 @@ class ProfileBackupController extends BaseController {
         SmartDialog.showToast("没有存储权限");
         return;
       }
-      final content = ProfileBackupService.instance.exportProfileJson();
+      final includeAccounts = await Utils.showAlertDialog(
+        "是否在配置包中包含各平台登录 Cookie？\n\n"
+        "包含后请妥善保管配置包，不要发送到公开群聊或公共网盘；选择“不包含”仍会备份关注、标签、历史和设置。",
+        title: "账号备份",
+        confirm: "包含 Cookie",
+        cancel: "不包含",
+      );
+      final content = ProfileBackupService.instance.exportProfileJson(
+        includeAccounts: includeAccounts,
+      );
       final fileName =
           "SimpleLive_Profile_${DateTime.now().millisecondsSinceEpoch ~/ 1000}.json";
       final inlineSave = Platform.isAndroid || Platform.isIOS || kIsWeb;
@@ -54,6 +63,13 @@ class ProfileBackupController extends BaseController {
         confirm: "覆盖",
         cancel: "不覆盖",
       );
+      final importAccounts = await Utils.showAlertDialog(
+        "是否导入配置包中的平台登录 Cookie？\n\n"
+        "只有配置包来自你本人或可信设备时才建议导入。",
+        title: "账号恢复",
+        confirm: "导入账号",
+        cancel: "不导入",
+      );
       final picked = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ["json"],
@@ -66,6 +82,7 @@ class ProfileBackupController extends BaseController {
       final summary = await ProfileBackupService.instance.importProfileJson(
         content,
         overwrite: overwrite,
+        options: ProfileImportOptions(accounts: importAccounts),
         onProgress: SyncProgressDialog.update,
       );
       SyncProgressDialog.dismiss();

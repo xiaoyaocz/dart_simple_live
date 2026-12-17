@@ -153,6 +153,20 @@ class WebDavController extends BaseController {
   }
 
   Future<void> doWebDAVUpload() async {
+    if (isSyncBilibiliAccount.value ||
+        isSyncDouyinAccount.value ||
+        isSyncKuaishouAccount.value) {
+      final confirmed = await Utils.showAlertDialog(
+        "本次 WebDAV 备份会包含已勾选平台的登录 Cookie。\n\n"
+        "请确认 WebDAV 空间为私人空间，不要把备份文件分享给他人。",
+        title: "账号备份风险",
+        confirm: "继续备份",
+        cancel: "取消",
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
     SyncProgressDialog.show(const SyncProgress(stage: "正在打包备份"));
     try {
       final data = _backupData();
@@ -200,20 +214,26 @@ class WebDavController extends BaseController {
       _userBlockedWordJsonName,
       {'data': AppSettingsControllerSafe.keywordValues()},
     );
-    _addJsonFile(archive, _userBilibiliAccountJsonName, {
-      'data': {'cookie': BiliBiliAccountService.instance.cookie},
-    });
-    _addJsonFile(archive, _userDouyinAccountJsonName, {
-      'data': {'cookie': DouyinAccountService.instance.cookie},
-    });
-    _addJsonFile(archive, _userKuaishouAccountJsonName, {
-      'data': {
-        'cookie': KuaishouAccountService.instance.cookie,
-        'kww': KuaishouAccountService.instance.kww,
-        'cookieExpiresAt':
-            KuaishouAccountService.instance.cookieExpiresAtMs.value,
-      },
-    });
+    if (isSyncBilibiliAccount.value) {
+      _addJsonFile(archive, _userBilibiliAccountJsonName, {
+        'data': {'cookie': BiliBiliAccountService.instance.cookie},
+      });
+    }
+    if (isSyncDouyinAccount.value) {
+      _addJsonFile(archive, _userDouyinAccountJsonName, {
+        'data': {'cookie': DouyinAccountService.instance.cookie},
+      });
+    }
+    if (isSyncKuaishouAccount.value) {
+      _addJsonFile(archive, _userKuaishouAccountJsonName, {
+        'data': {
+          'cookie': KuaishouAccountService.instance.cookie,
+          'kww': KuaishouAccountService.instance.kww,
+          'cookieExpiresAt':
+              KuaishouAccountService.instance.cookieExpiresAtMs.value,
+        },
+      });
+    }
     _addJsonFile(archive, _userSettingsJsonName, {
       'data': ProfileBackupService.stripDeviceLocalSettings(
         LocalStorageService.instance.settingsBox.toMap(),

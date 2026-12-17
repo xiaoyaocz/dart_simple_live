@@ -65,11 +65,14 @@ class ProfileBackupService extends GetxService {
     return {
       for (final entry in raw.entries)
         if (!deviceLocalSettings.contains(entry.key.toString()))
-            entry.key: entry.value,
+          entry.key: entry.value,
     };
   }
 
-  Map<String, dynamic> exportProfileMap() {
+  Map<String, dynamic> exportProfileMap({
+    bool includeAccounts = false,
+    Set<String>? accountSiteIds,
+  }) {
     final settingsPayload = _exportSettings();
     final shieldPayload = _exportShieldValues();
     final followUsers = DBService.instance
@@ -88,6 +91,12 @@ class ProfileBackupService extends GetxService {
         .getFavorites()
         .map((item) => item.toJson())
         .toList();
+    final accountsPayload = includeAccounts
+        ? _exportAccounts(includeSiteIds: accountSiteIds)
+        : <String, dynamic>{
+            "items": <dynamic>[],
+            "excluded": true,
+          };
     return {
       "schema": schema,
       "schemaVersion": schemaVersion,
@@ -95,7 +104,7 @@ class ProfileBackupService extends GetxService {
       "platform": Platform.operatingSystem,
       "exportedAt": DateTime.now().toIso8601String(),
       "settings": settingsPayload,
-      "accounts": _exportAccounts(),
+      "accounts": accountsPayload,
       "danmuShield": shieldPayload,
       "shieldPresets": const [],
       "followUsers": followUsers,
@@ -112,13 +121,21 @@ class ProfileBackupService extends GetxService {
         "historyCount": histories.length,
         "iptvPlaylistCount": iptvPlaylists.length,
         "iptvFavoriteCount": iptvFavorites.length,
-        "accountCount": (_exportAccounts()["items"] as List).length,
+        "accountCount": (accountsPayload["items"] as List).length,
       },
     };
   }
 
-  String exportProfileJson() {
-    return const JsonEncoder.withIndent("  ").convert(exportProfileMap());
+  String exportProfileJson({
+    bool includeAccounts = false,
+    Set<String>? accountSiteIds,
+  }) {
+    return const JsonEncoder.withIndent("  ").convert(
+      exportProfileMap(
+        includeAccounts: includeAccounts,
+        accountSiteIds: accountSiteIds,
+      ),
+    );
   }
 
   Future<ProfileImportSummary> importProfileJson(
@@ -173,7 +190,12 @@ class ProfileBackupService extends GetxService {
     final summary = ProfileImportSummary();
     if (options.settings) {
       onProgress?.call(const SyncProgress(stage: "导入设置"));
-      await _importSettings(payload["settings"], summary, overwrite);
+      await _importSettings(
+        payload["settings"],
+        summary,
+        overwrite,
+        includeAccountCookies: options.accounts,
+      );
     }
     if (options.shields) {
       await _importShields(
@@ -183,7 +205,9 @@ class ProfileBackupService extends GetxService {
         onProgress,
       );
     }
-    await _importAccounts(payload["accounts"]);
+    if (options.accounts) {
+      await _importAccounts(payload["accounts"]);
+    }
     if (options.follows) {
       await _importFollowUsers(
         _readPayloadList(
@@ -249,7 +273,12 @@ class ProfileBackupService extends GetxService {
     final summary = ProfileImportSummary();
     if (options.settings) {
       onProgress?.call(const SyncProgress(stage: "导入设置"));
-      await _importSettings(payload["config"], summary, overwrite);
+      await _importSettings(
+        payload["config"],
+        summary,
+        overwrite,
+        includeAccountCookies: options.accounts,
+      );
     }
     if (options.shields) {
       await _importShields(
@@ -339,57 +368,62 @@ class ProfileBackupService extends GetxService {
     return result;
   }
 
-  Map<String, dynamic> _exportAccounts() {
+  Map<String, dynamic> _exportAccounts({Set<String>? includeSiteIds}) {
+    final items = <Map<String, dynamic>>[
+      {
+        "siteId": Constant.kBiliBili,
+        "cookie": LocalStorageService.instance.getValue(
+          LocalStorageService.kBilibiliCookie,
+          "",
+        ),
+      },
+      {
+        "siteId": Constant.kDouyu,
+        "cookie": LocalStorageService.instance.getValue(
+          LocalStorageService.kDouyuCookie,
+          "",
+        ),
+      },
+      {
+        "siteId": Constant.kDouyin,
+        "cookie": LocalStorageService.instance.getValue(
+          LocalStorageService.kDouyinCookie,
+          "",
+        ),
+      },
+      {
+        "siteId": Constant.kKuaishou,
+        "cookie": LocalStorageService.instance.getValue(
+          LocalStorageService.kKuaishouCookie,
+          "",
+        ),
+        "kww": LocalStorageService.instance.getValue(
+          LocalStorageService.kKuaishouKww,
+          "",
+        ),
+        "cookieExpiresAt": LocalStorageService.instance.getValue(
+          LocalStorageService.kKuaishouCookieExpiresAt,
+          0,
+        ),
+      },
+      {
+        "siteId": Constant.kHuya,
+        "cookie": LocalStorageService.instance.getValue(
+          LocalStorageService.kHuyaCookie,
+          "",
+        ),
+        "cookieExpiresAt": LocalStorageService.instance.getValue(
+          LocalStorageService.kHuyaCookieExpiresAt,
+          0,
+        ),
+      },
+    ];
     return {
-      "items": [
-        {
-          "siteId": Constant.kBiliBili,
-          "cookie": LocalStorageService.instance.getValue(
-            LocalStorageService.kBilibiliCookie,
-            "",
-          ),
-        },
-        {
-          "siteId": Constant.kDouyu,
-          "cookie": LocalStorageService.instance.getValue(
-            LocalStorageService.kDouyuCookie,
-            "",
-          ),
-        },
-        {
-          "siteId": Constant.kDouyin,
-          "cookie": LocalStorageService.instance.getValue(
-            LocalStorageService.kDouyinCookie,
-            "",
-          ),
-        },
-        {
-          "siteId": Constant.kKuaishou,
-          "cookie": LocalStorageService.instance.getValue(
-            LocalStorageService.kKuaishouCookie,
-            "",
-          ),
-          "kww": LocalStorageService.instance.getValue(
-            LocalStorageService.kKuaishouKww,
-            "",
-          ),
-          "cookieExpiresAt": LocalStorageService.instance.getValue(
-            LocalStorageService.kKuaishouCookieExpiresAt,
-            0,
-          ),
-        },
-        {
-          "siteId": Constant.kHuya,
-          "cookie": LocalStorageService.instance.getValue(
-            LocalStorageService.kHuyaCookie,
-            "",
-          ),
-          "cookieExpiresAt": LocalStorageService.instance.getValue(
-            LocalStorageService.kHuyaCookieExpiresAt,
-            0,
-          ),
-        },
-      ],
+      "items": includeSiteIds == null
+          ? items
+          : items
+              .where((item) => includeSiteIds.contains(item["siteId"]))
+              .toList(),
     };
   }
 
@@ -411,8 +445,9 @@ class ProfileBackupService extends GetxService {
   Future<void> _importSettings(
     dynamic rawSettings,
     ProfileImportSummary summary,
-    bool overwrite,
-  ) async {
+    bool overwrite, {
+    bool includeAccountCookies = false,
+  }) async {
     if (rawSettings is! Map) {
       return;
     }
@@ -424,9 +459,9 @@ class ProfileBackupService extends GetxService {
     for (final entry in rawSettings.entries) {
       final key = entry.key.toString();
       if (_accountCookieSettings.contains(key)) {
-        // 旧版本配置包的 Cookie 存在 settings 里，先暂存，
-        // 后续 accounts 导入会覆盖同站点的值
-        legacyAccountCookies[key] = entry.value;
+        if (includeAccountCookies) {
+          legacyAccountCookies[key] = entry.value;
+        }
         continue;
       }
       if (_excludedSettings.contains(key)) {
@@ -436,7 +471,9 @@ class ProfileBackupService extends GetxService {
     }
     await LocalStorageService.instance.settingsBox.putAll(values);
     summary.settings = values.length;
-    await _applyLegacyAccountCookies(legacyAccountCookies);
+    if (includeAccountCookies) {
+      await _applyLegacyAccountCookies(legacyAccountCookies);
+    }
   }
 
   /// 兜底恢复旧版本配置包 settings 里的账号 Cookie
@@ -446,7 +483,9 @@ class ProfileBackupService extends GetxService {
     String cookieOf(String key) => cookies[key]?.toString() ?? "";
     int expiresAtOf(String key) {
       final raw = cookies[key];
-      return raw is num ? raw.toInt() : int.tryParse(raw?.toString() ?? "") ?? 0;
+      return raw is num
+          ? raw.toInt()
+          : int.tryParse(raw?.toString() ?? "") ?? 0;
     }
 
     if (cookies.containsKey(LocalStorageService.kBilibiliCookie)) {
@@ -764,12 +803,14 @@ class ProfileImportOptions {
   final bool shields;
   final bool follows;
   final bool histories;
+  final bool accounts;
 
   const ProfileImportOptions({
     this.settings = true,
     this.shields = true,
     this.follows = true,
     this.histories = true,
+    this.accounts = false,
   });
 }
 

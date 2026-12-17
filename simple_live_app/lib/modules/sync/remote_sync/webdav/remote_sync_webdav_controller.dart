@@ -179,6 +179,18 @@ class RemoteSyncWebDAVController extends BaseController {
 
   // webDAV上传到云端
   Future<void> doWebDAVUpload() async {
+    if (isSyncBilibiliAccount.value || isSyncDouyinAccount.value) {
+      final confirmed = await Utils.showAlertDialog(
+        "本次 WebDAV 备份会包含已勾选平台的登录 Cookie。\n\n"
+        "请确认 WebDAV 空间为私人空间，不要把备份文件分享给他人。",
+        title: "账号备份风险",
+        confirm: "继续备份",
+        cancel: "取消",
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
     SyncProgressDialog.show(const SyncProgress(stage: "正在打包备份"));
     try {
       final value = await _backupData();
@@ -255,20 +267,24 @@ class RemoteSyncWebDAVController extends BaseController {
       _userBlockedWordJsonName,
       {'data': AppSettingsController.instance.allShieldValues.toList()},
     );
-    _addJsonFile(
-      archive,
-      _userBilibiliAccountJsonName,
-      {
-        'data': {'cookie': BiliBiliAccountService.instance.cookie}
-      },
-    );
-    _addJsonFile(
-      archive,
-      _userDouyinAccountJsonName,
-      {
-        'data': {'cookie': DouyinAccountService.instance.cookie}
-      },
-    );
+    if (isSyncBilibiliAccount.value) {
+      _addJsonFile(
+        archive,
+        _userBilibiliAccountJsonName,
+        {
+          'data': {'cookie': BiliBiliAccountService.instance.cookie}
+        },
+      );
+    }
+    if (isSyncDouyinAccount.value) {
+      _addJsonFile(
+        archive,
+        _userDouyinAccountJsonName,
+        {
+          'data': {'cookie': DouyinAccountService.instance.cookie}
+        },
+      );
+    }
     final rawSettings = ProfileBackupService.stripDeviceLocalSettings(
       LocalStorageService.instance.settingsBox.toMap(),
     )..remove(LocalStorageService.kCustomCategories);
@@ -506,11 +522,9 @@ class RemoteSyncWebDAVController extends BaseController {
         try {
           // 全量替换前保留本机专属键（斗鱼匿名设备号），并剥离备份里
           // 携带的其他设备号，避免多设备共用同一"设备"身份
-          final preserved =
-              ProfileBackupService.deviceLocalSettingsSnapshot();
+          final preserved = ProfileBackupService.deviceLocalSettingsSnapshot();
           final preservedCustomCategories = LocalStorageService
-              .instance
-              .settingsBox
+              .instance.settingsBox
               .get(LocalStorageService.kCustomCategories);
           await LocalStorageService.instance.settingsBox.clear();
           final incoming =

@@ -8,6 +8,7 @@ import 'package:simple_live_tv_app/app/constant.dart';
 import 'package:simple_live_tv_app/app/controller/base_controller.dart';
 import 'package:simple_live_tv_app/app/event_bus.dart';
 import 'package:simple_live_tv_app/app/log.dart';
+import 'package:simple_live_tv_app/services/account_sync_guard.dart';
 import 'package:simple_live_tv_app/services/bilibili_account_service.dart';
 import 'package:simple_live_tv_app/services/bulk_data_import_service.dart';
 import 'package:simple_live_tv_app/services/douyin_account_service.dart';
@@ -123,7 +124,8 @@ class SyncController extends BaseController {
         this.roomUsers.assignAll(roomUsers);
       },
     );
-    _onFavoriteSubscription = signalR.onFavoriteStream.listen(onReceiveFavorite);
+    _onFavoriteSubscription =
+        signalR.onFavoriteStream.listen(onReceiveFavorite);
     _onHistorySubscription = signalR.onHistoryStream.listen(onReceiveHistory);
     _onShieldWordSubscription =
         signalR.onShieldWordStream.listen(onReceiveShieldWord);
@@ -276,6 +278,9 @@ class SyncController extends BaseController {
   }
 
   void onReceiveBiliAccount(RoomSyncPayload payload) async {
+    if (!await AccountSyncGuard.confirmReceive("哔哩哔哩", source: "远程同步房间")) {
+      return;
+    }
     try {
       final jsonBody = json.decode(payload.content);
       if (jsonBody is! Map) {
@@ -295,6 +300,9 @@ class SyncController extends BaseController {
   }
 
   void onReceiveDouyuAccount(RoomSyncPayload payload) async {
+    if (!await AccountSyncGuard.confirmReceive("斗鱼", source: "远程同步房间")) {
+      return;
+    }
     try {
       final jsonBody = json.decode(payload.content);
       if (jsonBody is! Map) {
@@ -315,6 +323,9 @@ class SyncController extends BaseController {
   }
 
   void onReceiveDouyinAccount(RoomSyncPayload payload) async {
+    if (!await AccountSyncGuard.confirmReceive("抖音", source: "远程同步房间")) {
+      return;
+    }
     try {
       final jsonBody = json.decode(payload.content);
       if (jsonBody is! Map) {
@@ -335,6 +346,9 @@ class SyncController extends BaseController {
   }
 
   void onReceiveKuaishouAccount(RoomSyncPayload payload) async {
+    if (!await AccountSyncGuard.confirmReceive("快手", source: "远程同步房间")) {
+      return;
+    }
     try {
       final jsonBody = json.decode(payload.content);
       if (jsonBody is! Map) {
@@ -361,6 +375,9 @@ class SyncController extends BaseController {
   }
 
   void onReceiveHuyaAccount(RoomSyncPayload payload) async {
+    if (!await AccountSyncGuard.confirmReceive("虎牙", source: "远程同步房间")) {
+      return;
+    }
     try {
       final jsonBody = json.decode(payload.content);
       if (jsonBody is! Map) {

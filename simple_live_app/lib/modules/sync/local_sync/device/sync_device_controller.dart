@@ -7,6 +7,7 @@ import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/models/sync_client_info_model.dart';
 import 'package:simple_live_app/requests/sync_client_request.dart';
+import 'package:simple_live_app/services/account_sync_guard.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/bulk_data_import_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
@@ -218,6 +219,9 @@ class SyncDeviceController extends BaseController {
         SmartDialog.showToast("未登录哔哩哔哩");
         return;
       }
+      if (!await AccountSyncGuard.confirmSend("哔哩哔哩")) {
+        return;
+      }
       SyncProgressDialog.show(const SyncProgress(stage: "同步哔哩哔哩账号"));
 
       await request.syncBiliAccount(
@@ -237,6 +241,9 @@ class SyncDeviceController extends BaseController {
         SmartDialog.showToast("未配置抖音 Cookie");
         return;
       }
+      if (!await AccountSyncGuard.confirmSend("抖音")) {
+        return;
+      }
       SyncProgressDialog.show(const SyncProgress(stage: "同步抖音账号"));
 
       await request.syncDouyinAccount(
@@ -254,6 +261,9 @@ class SyncDeviceController extends BaseController {
     try {
       if (!DouyuAccountService.instance.hasCookie.value) {
         SmartDialog.showToast("未配置斗鱼 Cookie");
+        return;
+      }
+      if (!await AccountSyncGuard.confirmSend("斗鱼")) {
         return;
       }
       SyncProgressDialog.show(const SyncProgress(stage: "同步斗鱼账号"));
@@ -280,6 +290,9 @@ class SyncDeviceController extends BaseController {
         SmartDialog.showToast("未配置快手 Cookie");
         return;
       }
+      if (!await AccountSyncGuard.confirmSend("快手")) {
+        return;
+      }
       SyncProgressDialog.show(const SyncProgress(stage: "同步快手账号"));
       await request.syncKuaishouAccount(
         client,
@@ -301,6 +314,9 @@ class SyncDeviceController extends BaseController {
       final account = HuyaAccountService.instance;
       if (!account.hasCookie.value) {
         SmartDialog.showToast("未配置虎牙 Cookie");
+        return;
+      }
+      if (!await AccountSyncGuard.confirmSend("虎牙")) {
         return;
       }
       SyncProgressDialog.show(const SyncProgress(stage: "同步虎牙账号"));

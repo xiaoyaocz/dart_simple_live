@@ -1272,12 +1272,20 @@ class LiveRoomController extends PlayerController
     _categoryOnlineLookupAt = DateTime.now();
     _categoryOnlineLookupRoomId = lookupRoomId;
     try {
-      final result = await site.liveSite.getCategoryRooms(
-        LiveSubCategory(id: categoryId, name: '', parentId: ''),
-      );
-      for (final item in result.items) {
-        if (item.roomId == lookupRoomId && item.online > 0) {
-          return item.online;
+      final category = LiveSubCategory(id: categoryId, name: '', parentId: '');
+      // 分区列表单页只有 20 个房间，目标房间常在第 2-5 页
+      for (var page = 1; page <= 5; page++) {
+        final result = await site.liveSite.getCategoryRooms(
+          category,
+          page: page,
+        );
+        for (final item in result.items) {
+          if (item.roomId == lookupRoomId && item.online > 0) {
+            return item.online;
+          }
+        }
+        if (result.items.length < 20) {
+          break;
         }
       }
     } catch (e) {
@@ -2073,8 +2081,20 @@ class LiveRoomController extends PlayerController
       // 刷新关注状态
       followed.value = DBService.instance.getFollowExist("${site.id}_$roomId");
       // online == -1 表示平台未下发房间级人数（未知），界面按 0 展示，
-      // 不把 -1 透传给显示层；轮询兜底会通过分区列表补回真实人数
-      online.value = detail.value!.online < 0 ? 0 : detail.value!.online;
+      // 不把 -1 透传给显示层；同时立即用分区列表翻页兜底补回真实人数
+      final initialDetail = detail.value!;
+      if (initialDetail.online < 0) {
+        online.value = 0;
+        unawaited(
+          _resolvePolledOnline(initialDetail).then((value) {
+            if (_isCurrentLoad(loadGeneration)) {
+              online.value = value;
+            }
+          }),
+        );
+      } else {
+        online.value = initialDetail.online;
+      }
       liveStatus.value = detail.value!.status || detail.value!.isRecord;
       _restartSuperChatRefreshTimer();
       _restartOnlineRefreshTimer();

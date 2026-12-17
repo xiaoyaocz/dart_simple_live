@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:simple_live_core/simple_live_core.dart';
+import 'package:simple_live_core/src/common/kuaishou_kww.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -12,6 +13,14 @@ void main() {
       'abc+123###ssrc',
     );
     expect(KuaishouSite.resolveServerKww('did=1', 'fallback'), 'fallback');
+  });
+  test('signs Kww fallback without kwfv1 cookie', () {
+    expect(
+      KuaishouKwwSigner.encryptToBase64('1797492346982|2lVEdy4n'),
+      'jLx1C/ZoApAQkyIcbiKruHIl6yiX7DNXrjZtXevL968=',
+    );
+    final kww = KuaishouKwwSigner.generate();
+    expect(kww.endsWith('###ssrd'), isTrue);
   });
   test('decodes Kuaishou comment feed', () {
     final messages = <LiveMessage>[];

@@ -5,6 +5,7 @@ import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 import 'package:simple_live_core/src/common/http_client.dart';
 import 'package:simple_live_core/src/common/kuaishou_live_link.dart';
+import 'package:simple_live_core/src/common/kuaishou_kww.dart';
 import 'package:simple_live_core/src/common/platform_identity.dart';
 import 'package:simple_live_core/src/danmaku/kuaishou_danmaku.dart';
 import 'package:simple_live_core/src/interface/live_danmaku.dart';
@@ -559,6 +560,18 @@ class KuaishouSite extends LiveSite {
     await _getCookie(url);
     await _registerDid();
 
+    LiveRoomDetail? cookieDetail;
+    if (_currentCookieHeader().isNotEmpty) {
+      cookieDetail = await _loadRoomDetail(
+        url: url,
+        roomId: roomId,
+        headers: _headersWithCookie,
+      );
+      if (cookieDetail != null && cookieDetail.status) {
+        return cookieDetail;
+      }
+    }
+
     final anonymousDetail = await _loadRoomDetail(
       url: url,
       roomId: roomId,
@@ -567,25 +580,11 @@ class KuaishouSite extends LiveSite {
     if (anonymousDetail?.status == true) {
       return anonymousDetail!;
     }
-
-    LiveRoomDetail? cookieDetail;
-    if (_currentCookieHeader().isNotEmpty) {
-      cookieDetail = await _loadRoomDetail(
-        url: url,
-        roomId: roomId,
-        headers: _headersWithCookie,
-      );
-      if (cookieDetail != null &&
-          (cookieDetail.status || anonymousDetail == null)) {
-        return cookieDetail;
-      }
-    }
-
-    if (anonymousDetail != null) {
-      return anonymousDetail;
-    }
     if (cookieDetail != null) {
       return cookieDetail;
+    }
+    if (anonymousDetail != null) {
+      return anonymousDetail;
     }
     throw StateError("快手直播间状态暂时不可用");
   }
@@ -869,7 +868,10 @@ class KuaishouSite extends LiveSite {
     required String liveStreamId,
   }) async {
     try {
-      final kww = resolveServerKww(_currentCookieHeader(), customKww);
+      var kww = resolveServerKww(_currentCookieHeader(), customKww);
+      if (kww.isEmpty) {
+        kww = KuaishouKwwSigner.generate();
+      }
       final result = await HttpClient.instance.getJson(
         "https://live.kuaishou.com/live_api/liveroom/websocketinfo",
         queryParameters: {"liveStreamId": liveStreamId},

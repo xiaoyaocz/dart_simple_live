@@ -12,6 +12,44 @@ import 'package:simple_live_tv_app/widgets/card/anchor_card.dart';
 class HistoryPage extends GetView<HistoryController> {
   const HistoryPage({super.key});
 
+  Future<void> _editKeyword(BuildContext context) async {
+    final textController = TextEditingController(
+      text: controller.searchKeyword.value,
+    );
+    final keyword = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text("搜索观看记录"),
+          content: TextField(
+            controller: textController,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            decoration: const InputDecoration(
+              hintText: "主播名、房间号或平台",
+            ),
+            onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text("取消"),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(textController.text),
+              child: const Text("搜索"),
+            ),
+          ],
+        );
+      },
+    );
+    textController.dispose();
+    if (keyword != null) {
+      controller.setSearchKeyword(keyword);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppScaffold(
@@ -40,7 +78,38 @@ class HistoryPage extends GetView<HistoryController> {
                 ),
               ),
               AppStyle.hGap24,
+              Obx(
+                () => controller.searchKeyword.value.isEmpty
+                    ? const SizedBox.shrink()
+                    : Text(
+                        "筛选：${controller.searchKeyword.value}",
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontSize: 24.w,
+                        ),
+                      ),
+              ),
               const Spacer(),
+              HighlightButton(
+                focusNode: AppFocusNode(),
+                iconData: Icons.search,
+                text: "搜索",
+                onTap: () => _editKeyword(context),
+              ),
+              Obx(
+                () => controller.searchKeyword.value.isEmpty
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: EdgeInsets.only(left: 24.w),
+                        child: HighlightButton(
+                          focusNode: AppFocusNode(),
+                          iconData: Icons.clear,
+                          text: "清除筛选",
+                          onTap: controller.clearSearchKeyword,
+                        ),
+                      ),
+              ),
+              AppStyle.hGap24,
               HighlightButton(
                 focusNode: AppFocusNode(),
                 iconData: Icons.delete_outline_rounded,
@@ -54,8 +123,18 @@ class HistoryPage extends GetView<HistoryController> {
           ),
           AppStyle.vGap48,
           Expanded(
-            child: Obx(
-              () => MasonryGridView.count(
+            child: Obx(() {
+              if (controller.list.isEmpty) {
+                return Center(
+                  child: Text(
+                    controller.searchKeyword.value.isEmpty
+                        ? "暂无观看记录"
+                        : "没有匹配的观看记录",
+                    style: TextStyle(color: Colors.white54, fontSize: 28.w),
+                  ),
+                );
+              }
+              return MasonryGridView.count(
                 padding: AppStyle.edgeInsetsH48,
                 itemCount: controller.list.length,
                 crossAxisCount: 3,
@@ -73,8 +152,8 @@ class HistoryPage extends GetView<HistoryController> {
                     roomId: item.roomId,
                   );
                 },
-              ),
-            ),
+              );
+            }),
           ),
         ],
       ),

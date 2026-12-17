@@ -1,12 +1,25 @@
 // ignore_for_file: prefer_inlined_adds
 
+import 'dart:io';
+
 import 'package:get/get.dart';
+import 'package:simple_live_app/widgets/mobile_page_insets.dart';
 import 'package:simple_live_app/modules/category/detail/category_detail_controller.dart';
 import 'package:simple_live_app/modules/category/detail/category_detail_page.dart';
+import 'package:simple_live_app/modules/iptv/player/iptv_player_controller.dart';
+import 'package:simple_live_app/modules/iptv/player/iptv_player_page.dart';
+import 'package:simple_live_app/modules/iptv/playlist/iptv_playlist_controller.dart';
+import 'package:simple_live_app/modules/iptv/playlist/iptv_playlist_page.dart';
 import 'package:simple_live_app/modules/indexed/indexed_controller.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/live_room/live_room_page.dart';
+import 'package:simple_live_app/modules/multi_room/multi_room_controller.dart';
+import 'package:simple_live_app/modules/multi_room/multi_room_models.dart';
+import 'package:simple_live_app/modules/multi_room/multi_room_page.dart';
+import 'package:simple_live_app/modules/settings/background_keepalive/background_keepalive_page.dart';
 import 'package:simple_live_app/modules/settings/follow_settings_page.dart';
+import 'package:simple_live_app/modules/sync/profile_backup/profile_backup_controller.dart';
+import 'package:simple_live_app/modules/sync/profile_backup/profile_backup_page.dart';
 import 'package:simple_live_app/modules/sync/remote_sync/webdav/remote_sync_webdav_config_page.dart';
 import 'package:simple_live_app/modules/sync/remote_sync/webdav/remote_sync_webdav_controller.dart';
 import 'package:simple_live_app/modules/sync/remote_sync/webdav/remote_sync_webdav_page.dart';
@@ -28,7 +41,24 @@ import 'package:simple_live_app/modules/mine/account/account_page.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/qr_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/qr_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/bilibili/web_login_linux.dart';
 import 'package:simple_live_app/modules/mine/account/bilibili/web_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/douyin/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/douyin/web_login_linux.dart';
+import 'package:simple_live_app/modules/mine/account/douyu/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/douyu/web_login_linux.dart';
+import 'package:simple_live_app/modules/mine/account/douyu/web_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/huya/qr_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/huya/qr_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/huya/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/huya/web_login_linux.dart';
+import 'package:simple_live_app/modules/mine/account/huya/web_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/kuaishou/qr_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/kuaishou/qr_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/douyin/web_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/kuaishou/web_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/kuaishou/web_login_linux.dart';
+import 'package:simple_live_app/modules/mine/account/kuaishou/web_login_page.dart';
 import 'package:simple_live_app/modules/settings/appstyle_setting_page.dart';
 import 'package:simple_live_app/modules/settings/auto_exit_settings_page.dart';
 import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
@@ -42,9 +72,12 @@ import 'package:simple_live_app/modules/settings/indexed_settings/indexed_settin
 import 'package:simple_live_app/modules/settings/indexed_settings/indexed_settings_page.dart';
 import 'package:simple_live_app/modules/settings/other/other_settings_controller.dart';
 import 'package:simple_live_app/modules/settings/other/other_settings_page.dart';
+import 'package:simple_live_app/modules/settings/multi_room_settings_page.dart';
+import 'package:simple_live_app/modules/settings/playback_page_settings_page.dart';
 import 'package:simple_live_app/modules/settings/play_settings_page.dart';
 
 import '../modules/indexed/indexed_page.dart';
+import 'app_navigation.dart';
 import 'route_path.dart';
 
 class AppPages {
@@ -64,7 +97,14 @@ class AppPages {
       name: RoutePath.kHistory,
       page: () => const HistoryPage(),
       bindings: [
-        BindingsBuilder.put(() => HistoryController()),
+        BindingsBuilder.put(() {
+          final args = Get.arguments;
+          return HistoryController(
+            onRoomSelected: args is Map<String, dynamic>
+                ? args["onRoomSelected"] as RoomSelectionCallback?
+                : null,
+          );
+        }),
       ],
     ),
     // 关注用户
@@ -86,22 +126,59 @@ class AppPages {
     //分类详情
     GetPage(
       name: RoutePath.kCategoryDetail,
-      page: () => const CategoryDetailPage(),
-      binding: BindingsBuilder.put(
-        () => CategoryDetailController(
-          site: Get.arguments[0],
-          subCategory: Get.arguments[1],
-        ),
-      ),
+      page: () {
+        final args = Get.arguments;
+        final tag = args is Map ? args["controllerTag"] as String? : null;
+        return CategoryDetailPage(tag: tag);
+      },
+      binding: BindingsBuilder(() {
+        final args = Get.arguments;
+        if (args is Map<String, dynamic>) {
+          Get.put(
+            CategoryDetailController(
+              site: args["site"],
+              subCategory: args["category"],
+              onRoomSelected: args["onRoomSelected"] as RoomSelectionCallback?,
+              excludedRoomId: args["excludedRoomId"] as String?,
+            ),
+            tag: args["controllerTag"] as String?,
+          );
+          return;
+        }
+        Get.put(
+          CategoryDetailController(
+            site: args[0],
+            subCategory: args[1],
+          ),
+        );
+      }),
     ),
     //直播间
     GetPage(
       name: RoutePath.kLiveRoomDetail,
       page: () => const LiveRoomPage(),
-      binding: BindingsBuilder.put(
-        () => LiveRoomController(
-          pSite: Get.arguments,
+      transition: Platform.isIOS ? Transition.cupertino : null,
+      popGesture: Platform.isIOS,
+      binding: BindingsBuilder.put(() {
+        final args = Get.arguments;
+        final site = args is Map<String, dynamic> ? args["site"] : args;
+        final initialCollapsed = args is Map<String, dynamic> &&
+            args["initialDesktopSidePanelCollapsed"] == true;
+        return LiveRoomController(
+          pSite: site,
           pRoomId: Get.parameters["roomId"] ?? "",
+          initialDesktopSidePanelCollapsed: initialCollapsed,
+        );
+      }),
+    ),
+    // 多开同屏
+    GetPage(
+      name: RoutePath.kMultiRoom,
+      page: () => const MultiRoomPage(),
+      binding: BindingsBuilder.put(
+        () => MultiRoomController(
+          (Get.arguments as List?)?.whereType<MultiRoomItem>().toList() ??
+              const <MultiRoomItem>[],
         ),
       ),
     ),
@@ -119,6 +196,16 @@ class AppPages {
       name: RoutePath.kSettingsPlay,
       page: () => const PlaySettingsPage(),
     ),
+    //后台保活设置指引
+    GetPage(
+      name: RoutePath.kSettingsBackgroundKeepalive,
+      page: () => const BackgroundKeepalivePage(),
+    ),
+    //多开设置
+    GetPage(
+      name: RoutePath.kSettingsMultiRoom,
+      page: () => const MultiRoomSettingsPage(),
+    ),
     //自动关闭
     GetPage(
       name: RoutePath.kSettingsAutoExit,
@@ -130,6 +217,24 @@ class AppPages {
       page: () => const ParsePage(),
       bindings: [
         BindingsBuilder.put(() => ParseController()),
+      ],
+    ),
+    //IPTV 订阅源管理
+    GetPage(
+      name: RoutePath.kIptvPlaylists,
+      page: () => const IptvPlaylistPage(),
+      bindings: [
+        BindingsBuilder.put(() => IptvPlaylistController()),
+      ],
+    ),
+    //IPTV 播放页
+    GetPage(
+      name: RoutePath.kIptvPlayer,
+      page: () => const IptvPlayerPage(),
+      transition: Platform.isIOS ? Transition.cupertino : null,
+      popGesture: Platform.isIOS,
+      bindings: [
+        BindingsBuilder.put(() => IptvPlayerController()),
       ],
     ),
     //关键词屏蔽
@@ -148,6 +253,14 @@ class AppPages {
         BindingsBuilder.put(() => IndexedSettingsController()),
       ],
     ),
+    //播放页设置
+    GetPage(
+      name: RoutePath.kSettingsPlaybackPage,
+      page: () => const PlaybackPageSettingsPage(),
+      bindings: [
+        BindingsBuilder.put(() => IndexedSettingsController()),
+      ],
+    ),
     //账号设置
     GetPage(
       name: RoutePath.kSettingsAccount,
@@ -161,7 +274,13 @@ class AppPages {
       name: RoutePath.kBiliBiliWebLogin,
       page: () => const BiliBiliWebLoginPage(),
       bindings: [
-        BindingsBuilder.put(() => BiliBiliWebLoginController()),
+        BindingsBuilder(() {
+          if (Platform.isLinux) {
+            Get.put<BiliBiliWebLoginControllerLinux>(BiliBiliWebLoginControllerLinux());
+          } else {
+            Get.put<BiliBiliWebLoginController>(BiliBiliWebLoginController());
+          }
+        }),
       ],
     ),
     //哔哩哔哩二维码登录
@@ -172,10 +291,90 @@ class AppPages {
         BindingsBuilder.put(() => BiliBiliQRLoginController()),
       ],
     ),
+    //抖音Web登录
+    GetPage(
+      name: RoutePath.kDouyinWebLogin,
+      page: () => const DouyinWebLoginPage(),
+      bindings: [
+        BindingsBuilder(() {
+          // 三元表达式会被推断为公共父类类型导致 GetX 注册错类型，必须显式泛型
+          if (Platform.isLinux) {
+            Get.put<DouyinWebLoginControllerLinux>(DouyinWebLoginControllerLinux());
+          } else {
+            Get.put<DouyinWebLoginController>(DouyinWebLoginController());
+          }
+        }),
+      ],
+    ),
+    //快手Web登录
+    GetPage(
+      name: RoutePath.kKuaishouWebLogin,
+      page: () => const KuaishouWebLoginPage(),
+      bindings: [
+        BindingsBuilder(() {
+          if (Platform.isLinux) {
+            Get.put<KuaishouWebLoginControllerLinux>(KuaishouWebLoginControllerLinux());
+          } else {
+            Get.put<KuaishouWebLoginController>(KuaishouWebLoginController());
+          }
+        }),
+      ],
+    ),
+    //虎牙Web登录
+    GetPage(
+      name: RoutePath.kHuyaWebLogin,
+      page: () => const HuyaWebLoginPage(),
+      bindings: [
+        BindingsBuilder(() {
+          if (Platform.isLinux) {
+            Get.put<HuyaWebLoginControllerLinux>(HuyaWebLoginControllerLinux());
+          } else {
+            Get.put<HuyaWebLoginController>(HuyaWebLoginController());
+          }
+        }),
+      ],
+    ),
+    //斗鱼Web登录
+    GetPage(
+      name: RoutePath.kDouyuWebLogin,
+      page: () => const DouyuWebLoginPage(),
+      bindings: [
+        BindingsBuilder(() {
+          if (Platform.isLinux) {
+            Get.put<DouyuWebLoginControllerLinux>(DouyuWebLoginControllerLinux());
+          } else {
+            Get.put<DouyuWebLoginController>(DouyuWebLoginController());
+          }
+        }),
+      ],
+    ),
+    //快手二维码登录
+    GetPage(
+      name: RoutePath.kKuaishouQRLogin,
+      page: () => const KuaishouQRLoginPage(),
+      bindings: [
+        BindingsBuilder.put(() => KuaishouQRLoginController()),
+      ],
+    ),
+    //虎牙二维码登录
+    GetPage(
+      name: RoutePath.kHuyaQRLogin,
+      page: () => const HuyaQRLoginPage(),
+      bindings: [
+        BindingsBuilder.put(() => HuyaQRLoginController()),
+      ],
+    ),
     // 数据同步
     GetPage(
       name: RoutePath.kSync,
       page: () => const SyncPage(),
+    ),
+    GetPage(
+      name: RoutePath.kProfileBackup,
+      page: () => const ProfileBackupPage(),
+      bindings: [
+        BindingsBuilder.put(() => ProfileBackupController()),
+      ],
     ),
     // 本地同步
     GetPage(
@@ -226,7 +425,7 @@ class AppPages {
       page: () => const RemoteSyncWebDAVPage(),
       bindings: [
         BindingsBuilder.put(
-              () => RemoteSyncWebDAVController(),
+          () => RemoteSyncWebDAVController(),
         ),
       ],
     ),
@@ -248,5 +447,14 @@ class AppPages {
       name: RoutePath.kSettingsFollow,
       page: () => const FollowSettingsPage(),
     ),
-  ];
+  ].map((route) {
+    // 直播间与 IPTV 播放页自行处理全屏，其余导航页统一适配。
+    if (route.name == RoutePath.kLiveRoomDetail ||
+        route.name == RoutePath.kIptvPlayer) {
+      return route;
+    }
+    return route.copy(
+      page: () => MobilePageInsets(child: route.page()),
+    );
+  }).toList();
 }

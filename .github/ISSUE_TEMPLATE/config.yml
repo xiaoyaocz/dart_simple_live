@@ -1,1 +1,5 @@
 blank_issues_enabled: false
+contact_links:
+  - name: 功能建议 / 非 BUG 请先去 Discussions
+    url: https://github.com/June6699/dart_simple_live/discussions
+    about: 功能建议、体验优化、平台适配请在 Discussions 公开讨论并 Upvote 投票；安装使用与配置问题也可在 Q&A 分类交流。只有可复现的 BUG 才在此提交 Issue。

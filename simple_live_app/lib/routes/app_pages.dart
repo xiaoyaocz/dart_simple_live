@@ -48,6 +48,8 @@ import 'package:simple_live_app/modules/mine/account/douyin/web_login_linux.dart
 import 'package:simple_live_app/modules/mine/account/douyu/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/douyu/web_login_linux.dart';
 import 'package:simple_live_app/modules/mine/account/douyu/web_login_page.dart';
+import 'package:simple_live_app/modules/mine/account/huya/qr_login_controller.dart';
+import 'package:simple_live_app/modules/mine/account/huya/qr_login_page.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_controller.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_linux.dart';
 import 'package:simple_live_app/modules/mine/account/huya/web_login_page.dart';
@@ -352,6 +354,14 @@ class AppPages {
       page: () => const KuaishouQRLoginPage(),
       bindings: [
         BindingsBuilder.put(() => KuaishouQRLoginController()),
+      ],
+    ),
+    //虎牙二维码登录
+    GetPage(
+      name: RoutePath.kHuyaQRLogin,
+      page: () => const HuyaQRLoginPage(),
+      bindings: [
+        BindingsBuilder.put(() => HuyaQRLoginController()),
       ],
     ),
     // 数据同步

@@ -599,6 +599,16 @@ class AccountController extends GetxController {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          ListTile(
+            leading: const Icon(Icons.qr_code_2),
+            title: const Text("扫码登录"),
+            subtitle: const Text("用虎牙APP扫码确认，自动保存 Cookie，解锁会员清晰度"),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Get.back();
+              Get.toNamed(RoutePath.kHuyaQRLogin);
+            },
+          ),
           if (canUseInAppWebLogin)
             ListTile(
               leading: const Icon(Icons.qr_code_scanner),

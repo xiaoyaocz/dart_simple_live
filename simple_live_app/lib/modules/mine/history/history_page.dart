@@ -23,8 +23,42 @@ class HistoryPage extends GetView<HistoryController> {
     }
     return Scaffold(
       appBar: AppBar(
-        title: const Text("观看记录"),
+        title: Obx(() {
+          if (!controller.searchActive.value) {
+            return const Text("观看记录");
+          }
+          return TextField(
+            controller: controller.searchEditController,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onChanged: controller.setSearchKeyword,
+            decoration: InputDecoration(
+              hintText: "搜索主播名、房间号或平台",
+              isDense: true,
+              border: InputBorder.none,
+              suffixIcon: controller.searchKeyword.value.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: controller.clearSearchKeyword,
+                    ),
+            ),
+          );
+        }),
         actions: [
+          Obx(
+            () => controller.searchActive.value
+                ? IconButton(
+                    tooltip: "退出搜索",
+                    onPressed: () => controller.setSearchActive(false),
+                    icon: const Icon(Icons.close),
+                  )
+                : IconButton(
+                    tooltip: "搜索",
+                    onPressed: () => controller.setSearchActive(true),
+                    icon: const Icon(Icons.search),
+                  ),
+          ),
           TextButton.icon(
             onPressed: controller.clean,
             icon: const Icon(Icons.delete_outline),
@@ -32,89 +66,108 @@ class HistoryPage extends GetView<HistoryController> {
           ),
         ],
       ),
-      body: PageGridView(
-        padding: AppStyle.pagePadding(),
-        crossAxisSpacing: 12,
-        crossAxisCount: rowCount,
-        pageController: controller,
-        firstRefresh: true,
-        itemBuilder: (_, i) {
-          var item = controller.list[i];
-          var site = Sites.allSites[item.siteId]!;
-          return Dismissible(
-            key: ValueKey(item.id),
-            direction: DismissDirection.endToStart,
-            background: Container(
-              color: Colors.red,
-              padding: AppStyle.edgeInsetsA12,
-              alignment: Alignment.centerRight,
-              child: const Icon(
-                Icons.delete,
-                color: Colors.white,
-              ),
-            ),
-            confirmDismiss: (direction) async {
-              return await Utils.showAlertDialog("确定要删除此记录吗?", title: "删除记录");
-            },
-            onDismissed: (_) {
-              controller.removeItem(item);
-            },
-            child: ListTile(
-              leading: NetImage(
-                item.face,
-                width: 48,
-                height: 48,
-                borderRadius: 24,
-              ),
-              title: Text(item.userName),
-              subtitle: Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Image.asset(
-                          site.logo,
-                          width: 20,
-                        ),
-                        AppStyle.hGap4,
-                        Text(
-                          site.name,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ],
-                    ),
+      body: Stack(
+        children: [
+          PageGridView(
+            padding: AppStyle.pagePadding(),
+            crossAxisSpacing: 12,
+            crossAxisCount: rowCount,
+            pageController: controller,
+            firstRefresh: true,
+            itemBuilder: (_, i) {
+              var item = controller.list[i];
+              var site = Sites.allSites[item.siteId]!;
+              return Dismissible(
+                key: ValueKey(item.id),
+                direction: DismissDirection.endToStart,
+                background: Container(
+                  color: Colors.red,
+                  padding: AppStyle.edgeInsetsA12,
+                  alignment: Alignment.centerRight,
+                  child: const Icon(
+                    Icons.delete,
+                    color: Colors.white,
                   ),
-                  Text(
-                    Utils.parseTime(item.updateTime),
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                confirmDismiss: (direction) async {
+                  return await Utils.showAlertDialog("确定要删除此记录吗?", title: "删除记录");
+                },
+                onDismissed: (_) {
+                  controller.removeItem(item);
+                },
+                child: ListTile(
+                  leading: NetImage(
+                    item.face,
+                    width: 48,
+                    height: 48,
+                    borderRadius: 24,
                   ),
-                ],
+                  title: Text(item.userName),
+                  subtitle: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Image.asset(
+                              site.logo,
+                              width: 20,
+                            ),
+                            AppStyle.hGap4,
+                            Text(
+                              site.name,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        Utils.parseTime(item.updateTime),
+                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                  onTap: () {
+                    final onRoomSelected = controller.onRoomSelected;
+                    if (onRoomSelected != null) {
+                      Get.back();
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        onRoomSelected(site, item.roomId);
+                      });
+                      return;
+                    }
+                    AppNavigator.toLiveRoomDetail(site: site, roomId: item.roomId);
+                  },
+                  onLongPress: () async {
+                    var result =
+                        await Utils.showAlertDialog("确定要删除此记录吗?", title: "删除记录");
+                    if (!result) {
+                      return;
+                    }
+                    controller.removeItem(item);
+                  },
+                ),
+              );
+            },
+          ),
+          Obx(() {
+            final visible = controller.searchActive.value &&
+                controller.searchKeyword.value.trim().isNotEmpty &&
+                controller.list.isEmpty &&
+                !controller.pageLoadding.value;
+            if (!visible) {
+              return const SizedBox.shrink();
+            }
+            return const Center(
+              child: Text(
+                "没有匹配的观看记录",
+                style: TextStyle(color: Colors.grey),
               ),
-              onTap: () {
-                final onRoomSelected = controller.onRoomSelected;
-                if (onRoomSelected != null) {
-                  Get.back();
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    onRoomSelected(site, item.roomId);
-                  });
-                  return;
-                }
-                AppNavigator.toLiveRoomDetail(site: site, roomId: item.roomId);
-              },
-              onLongPress: () async {
-                var result =
-                    await Utils.showAlertDialog("确定要删除此记录吗?", title: "删除记录");
-                if (!result) {
-                  return;
-                }
-                controller.removeItem(item);
-              },
-            ),
-          );
-        },
+            );
+          }),
+        ],
       ),
     );
   }

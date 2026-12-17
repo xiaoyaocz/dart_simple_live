@@ -9,6 +9,7 @@ Simple Live 会继续保持开源和免费使用。感谢赞助维护、提供�
 
 ## 社区 PR 贡献者
 
+- 感谢 @[xuanxuan123xuan](https://github.com/xuanxuan123xuan) 在 [ENHANCE 快手直播支持 · Issue #67](https://github.com/June6699/dart_simple_live/issues/67)中提供的快手全套支持，大幅减轻了我的工作量，加快了 [release v1.12.6](https://github.com/June6699/dart_simple_live/releases/tag/v1.12.6) 的开发和发布。其项目在 [xuanxuan123xuan/simple-live-kuaishou: 五平台直播聚合客户端（B站/斗鱼/虎牙/抖音/快手），基于 SimpleLive 维护，完整适配快手直播与弹幕](https://github.com/xuanxuan123xuan/simple-live-kuaishou)。
 - 感谢 @[821869798](https://github.com/821869798)（unifan）贡献 [PR #148](https://github.com/June6699/dart_simple_live/pull/148) Windows Inno Setup 安装包支持与构建工作流、[PR #175](https://github.com/June6699/dart_simple_live/pull/175) 自定义分区管理与直播间/分区链接一键识别。
 - 感谢 @[zhonglixun](https://github.com/zhonglixun) 贡献 [PR #173](https://github.com/June6699/dart_simple_live/pull/173) 关注页标签面板 Sliver 头部与直播间更多入口修正、[PR #176](https://github.com/June6699/dart_simple_live/pull/176) 主页底栏与平台标签显隐开关及排序降级兼容修复。
 - 感谢 @[C0neF](https://github.com/C0neF) 提交 [PR #38](https://github.com/June6699/dart_simple_live/pull/38) Android 手势调节音量双重衰减修复。
@@ -20,13 +21,13 @@ Simple Live 会继续保持开源和免费使用。感谢赞助维护、提供�
 - 感谢 @[a8804818](https://github.com/a8804818) 在 issue [#13](https://github.com/June6699/dart_simple_live/issues/13) 提出桌面端多开`issue`并赞助。
 - 感谢 @[eason27](https://github.com/eason27) 在 issue [#30](https://github.com/June6699/dart_simple_live/issues/30) 提出 TV 多屏同播 / 多开相关`issue`并赞助。
 - 感谢 @[gtjoe0219](https://github.com/gtjoe0219) 多个`issue`的建议和赞助。
-- 感谢 @[xuanxuan123xuan](https://github.com/xuanxuan123xuan) 在 [ENHANCE 快手直播支持 · Issue #67](https://github.com/June6699/dart_simple_live/issues/67)中提供的快手全套支持，大幅减轻了我的工作量，加快了 [release v1.12.6](https://github.com/June6699/dart_simple_live/releases/tag/v1.12.6) 的开发和发布。其项目在 [xuanxuan123xuan/simple-live-kuaishou: 五平台直播聚合客户端（B站/斗鱼/虎牙/抖音/快手），基于 SimpleLive 维护，完整适配快手直播与弹幕](https://github.com/xuanxuan123xuan/simple-live-kuaishou)。
 - 感谢一位匿名微信用户赞助支持，并协助排查抖音 Cookie 登录问题。
-- 感谢群内多位用户赞助的 sync 域名（一年）。可以使用 <june6699.top> 或者 <sync.furyy.mo.cn>，前者一般更可用，当然cloudflare站点是始终稳定的。
+- 感谢群内多位用户赞助的 [sync 域名](sync.furyy.mo.cn)（一年），现由于解析的问题已不再使用。现在使用 [Simple Live Sync 6699Top](https://www.june6699.top/)，当然[cloudflare站点](https://simple-live-sync.3439394104.workers.dev/)是始终稳定的。
 - 感谢某位匿名”coffee”备注用户的赞助。
 - 感谢某位用户 “*纪” 的支持。
 - 感谢某位用户 “*。” 的支持。
 - 感谢某位用户 “*、” 的支持。
+- 感谢某位用户“*飞”的支持。
 
 ## IPTV 公开直播源作者
 特别感谢所有公开维护 IPTV 直播源的作者，本项目所有直播源均完整保留作者原始内容、公告频道与赞助提示，不做任何过滤删除：

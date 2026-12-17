@@ -449,7 +449,6 @@ class SyncService extends GetxService {
   Future<shelf.Response> _syncBiliAccountRequest(shelf.Request request) async {
     try {
       final body = await request.readAsString();
-      Log.d('_syncBiliAccountRequest: $body');
       final jsonBody = json.decode(body);
       if (jsonBody is! Map) {
         throw const FormatException("账号数据格式不是对象");

@@ -80,7 +80,6 @@ class BiliBiliWebLoginControllerLinux extends BaseController {
         return false;
       }
       final cookieStr = values.entries.map((e) => "${e.key}=${e.value}").join(";");
-      Log.i(cookieStr);
       BiliBiliAccountService.instance.setCookie(cookieStr);
       await BiliBiliAccountService.instance.loadUserInfo();
       SmartDialog.showToast("B站登录态已保存");

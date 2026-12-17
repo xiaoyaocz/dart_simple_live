@@ -978,7 +978,7 @@ class SettingsPage extends GetView<SettingsController> {
             title: "虎牙账号",
             subtitle: HuyaAccountService.instance.hasCookie.value
                 ? "已配置 Cookie，可解锁会员清晰度挡位（如 HDR）"
-                : "无需登录即可观看；配置 Cookie 可解锁会员清晰度挡位",
+                : "可扫码登录，或从手机同步/手动粘贴 Cookie，解锁会员清晰度挡位",
             leading: Image.asset(
               "assets/images/huya.png",
               width: 64.w,

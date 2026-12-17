@@ -501,15 +501,19 @@ class SettingsController extends BaseController
     final account = HuyaAccountService.instance;
     final action = await Utils.showOptionDialog<String>(
       [
+        "扫码登录",
         "编辑或导入 Cookie",
         if (account.hasCookie.value) "查看当前 Cookie",
         if (account.hasCookie.value) "导出到剪贴板",
         if (account.hasCookie.value) "清除 Cookie",
       ],
-      "编辑或导入 Cookie",
+      "扫码登录",
       title: "虎牙账号",
     );
     switch (action) {
+      case "扫码登录":
+        await Get.toNamed(RoutePath.kHuyaQRLogin);
+        break;
       case "编辑或导入 Cookie":
         await _editHuyaCookie();
         break;

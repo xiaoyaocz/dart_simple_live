@@ -3,6 +3,8 @@
 import 'package:get/get.dart';
 import 'package:simple_live_tv_app/modules/account/bilibili/qr_login_controller.dart';
 import 'package:simple_live_tv_app/modules/account/bilibili/qr_login_page.dart';
+import 'package:simple_live_tv_app/modules/account/huya/qr_login_controller.dart';
+import 'package:simple_live_tv_app/modules/account/huya/qr_login_page.dart';
 import 'package:simple_live_tv_app/modules/account/kuaishou/qr_login_controller.dart';
 import 'package:simple_live_tv_app/modules/account/kuaishou/qr_login_page.dart';
 import 'package:simple_live_tv_app/modules/agreement/agreement_page.dart';
@@ -107,6 +109,14 @@ class AppPages {
       page: () => const KuaishouQRLoginPage(),
       bindings: [
         BindingsBuilder.put(() => KuaishouQRLoginController()),
+      ],
+    ),
+    //虎牙二维码登录
+    GetPage(
+      name: RoutePath.kHuyaQRLogin,
+      page: () => const HuyaQRLoginPage(),
+      bindings: [
+        BindingsBuilder.put(() => HuyaQRLoginController()),
       ],
     ),
     // 设置

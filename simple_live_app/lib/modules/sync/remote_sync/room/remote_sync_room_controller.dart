@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -54,6 +55,9 @@ class RemoteSyncRoomController extends BaseController {
 
   Timer? _timer;
 
+  final Map<String, Future<void>> _chunkQueues = {};
+  final Map<String, _IncomingChunkBatch> _chunkBatches = {};
+
   Future<Resp> _sendJsonChunks<T>({
     required List<T> items,
     required bool overlay,
@@ -67,7 +71,10 @@ class RemoteSyncRoomController extends BaseController {
         : policy.dbBatchSize;
     final chunkTotal =
         items.isEmpty ? 1 : ((items.length - 1) ~/ chunkSize) + 1;
-    Log.i("房间发送$label：count=${items.length} scale=${policy.label}");
+    final batchId =
+        "${action}_${DateTime.now().microsecondsSinceEpoch}_${Random().nextInt(0xFFFFFF).toRadixString(16)}";
+    Log.i(
+        "房间发送$label：count=${items.length} scale=${policy.label} batch=$batchId");
     if (items.isEmpty) {
       SyncProgressDialog.update(SyncProgress(
         stage: "发送$label",
@@ -80,12 +87,13 @@ class RemoteSyncRoomController extends BaseController {
         action: action,
         overlay: overlay,
         content: json.encode(const []),
-        extraPayload: const {
+        extraPayload: {
           "chunkIndex": 1,
           "chunkTotal": 1,
           "itemStart": 0,
           "itemEnd": 0,
           "itemTotal": 0,
+          "batchId": batchId,
         },
       );
     }
@@ -112,6 +120,7 @@ class RemoteSyncRoomController extends BaseController {
           "itemStart": start,
           "itemEnd": end,
           "itemTotal": items.length,
+          "batchId": batchId,
         },
       );
       Log.i(
@@ -218,13 +227,33 @@ class RemoteSyncRoomController extends BaseController {
       },
     );
     _onFavoriteSubscription = signalR.onFavoriteStream.listen((data) {
-      onReceiveFavorite(data);
+      _enqueueChunk(
+        kind: "favorite",
+        label: "关注列表",
+        stageLabel: "关注",
+        payload: data,
+        importChunk: BulkDataImportService.importFollowUsers,
+        refreshEvent: Constant.kUpdateFollow,
+      );
     });
     _onHistorySubscription = signalR.onHistoryStream.listen((data) {
-      onReceiveHistory(data);
+      _enqueueChunk(
+        kind: "history",
+        label: "历史记录",
+        stageLabel: "历史",
+        payload: data,
+        importChunk: BulkDataImportService.importHistories,
+        refreshEvent: Constant.kUpdateHistory,
+      );
     });
     _onShieldWordSubscription = signalR.onShieldWordStream.listen((data) {
-      onReceiveShieldWord(data);
+      _enqueueChunk(
+        kind: "shield",
+        label: "屏蔽词",
+        stageLabel: "屏蔽词",
+        payload: data,
+        importChunk: BulkDataImportService.importShieldValues,
+      );
     });
     _onBiliAccountSubscription = signalR.onBiliAccountStream.listen((data) {
       onReceiveBiliAccount(data);
@@ -280,96 +309,127 @@ class RemoteSyncRoomController extends BaseController {
     };
   }
 
-  void onReceiveFavorite(RoomSyncPayload payload) async {
+  void _enqueueChunk({
+    required String kind,
+    required String label,
+    required String stageLabel,
+    required RoomSyncPayload payload,
+    required _ChunkImporter importChunk,
+    String? refreshEvent,
+  }) {
+    final senderKey = payload.senderId ?? "unknown";
+    final queueKey = "$kind:$senderKey";
+    final previous = _chunkQueues[queueKey] ?? Future<void>.value();
+    _chunkQueues[queueKey] = previous.catchError((_) {}).then((_) {
+      return _handleChunk(
+        kind: kind,
+        label: label,
+        stageLabel: stageLabel,
+        payload: payload,
+        importChunk: importChunk,
+        refreshEvent: refreshEvent,
+      );
+    });
+  }
+
+  Future<void> _handleChunk({
+    required String kind,
+    required String label,
+    required String stageLabel,
+    required RoomSyncPayload payload,
+    required _ChunkImporter importChunk,
+    String? refreshEvent,
+  }) async {
+    final senderKey = payload.senderId ?? "unknown";
+    final batchMapKey = "$kind:$senderKey";
+    final batchKey = "$senderKey:${payload.batchId ?? "legacy"}";
+    final current = _chunkBatches[batchMapKey];
+    final startsNewBatch =
+        current == null || current.key != batchKey || payload.chunkIndex <= 1;
+
+    if (!startsNewBatch && current.aborted) {
+      return;
+    }
+
+    final batch = startsNewBatch
+        ? _IncomingChunkBatch(
+            key: batchKey,
+            chunkTotal: payload.chunkTotal,
+            itemTotal: payload.itemTotal,
+          )
+        : current;
+    _chunkBatches[batchMapKey] = batch;
+
+    if (payload.chunkTotal != batch.chunkTotal) {
+      _abortChunkBatch(batchMapKey, batch, label, "$label分片总数不一致");
+      return;
+    }
+    if (payload.chunkIndex != batch.nextIndex) {
+      _abortChunkBatch(
+        batchMapKey,
+        batch,
+        label,
+        "$label分片顺序不完整，期望第 ${batch.nextIndex} 段，实际第 ${payload.chunkIndex} 段",
+      );
+      return;
+    }
+
+    final stopwatch = Stopwatch()..start();
     try {
-      SyncProgressDialog.show(_stageProgress("接收关注", payload));
-      final stopwatch = Stopwatch()..start();
-      var jsonBody = json.decode(payload.content);
+      SyncProgressDialog.show(_stageProgress("接收$stageLabel", payload));
+      final jsonBody = json.decode(payload.content);
       if (jsonBody is! List) {
-        throw const FormatException("关注列表格式不是数组");
+        throw FormatException("$label格式不是数组");
       }
-      final result = await BulkDataImportService.importFollowUsers(
+
+      final result = await importChunk(
         jsonBody,
         overwrite: payload.overlay,
         onProgress: _wrapPayloadProgress(payload),
       );
       stopwatch.stop();
+      batch.imported += result.imported;
+      batch.skipped += result.skipped;
+      batch.nextIndex++;
+
       Log.i(
-        "房间同步关注完成：${result.logSummary} bytes=${payload.content.length} elapsed=${stopwatch.elapsedMilliseconds}ms",
+        "房间同步$label分片完成：${result.logSummary} "
+        "chunk=${payload.chunkIndex}/${payload.chunkTotal} "
+        "bytes=${payload.content.length} elapsed=${stopwatch.elapsedMilliseconds}ms",
       );
-      if (payload.isLastChunk) {
-        EventBus.instance.emit(Constant.kUpdateFollow, 0);
-        SmartDialog.showToast(
-          "已同步关注列表（${payload.itemTotal > 0 ? payload.itemTotal : result.imported} 条）",
-        );
-        SyncProgressDialog.dismiss();
+
+      if (!payload.isLastChunk) {
+        return;
       }
-    } catch (e) {
+
+      if (refreshEvent != null) {
+        EventBus.instance.emit(refreshEvent, 0);
+      }
+      Log.i(
+        "房间同步$label批次完成：imported=${batch.imported} "
+        "skipped=${batch.skipped}",
+      );
+      final total = payload.itemTotal > 0 ? payload.itemTotal : batch.imported;
+      SmartDialog.showToast("已同步$label（$total 条）");
       SyncProgressDialog.dismiss();
-      SmartDialog.showToast("同步失败:$e");
+      _chunkBatches.remove(batchMapKey);
+    } catch (e) {
+      stopwatch.stop();
+      _abortChunkBatch(batchMapKey, batch, label, "$e");
       Log.logPrint(e);
     }
   }
 
-  void onReceiveHistory(RoomSyncPayload payload) async {
-    try {
-      SyncProgressDialog.show(_stageProgress("接收历史", payload));
-      final stopwatch = Stopwatch()..start();
-      var jsonBody = json.decode(payload.content);
-      if (jsonBody is! List) {
-        throw const FormatException("历史记录格式不是数组");
-      }
-      final result = await BulkDataImportService.importHistories(
-        jsonBody,
-        overwrite: payload.overlay,
-        onProgress: _wrapPayloadProgress(payload),
-      );
-      stopwatch.stop();
-      Log.i(
-        "房间同步历史完成：${result.logSummary} bytes=${payload.content.length} elapsed=${stopwatch.elapsedMilliseconds}ms",
-      );
-      if (payload.isLastChunk) {
-        SmartDialog.showToast(
-          "已同步历史记录（${payload.itemTotal > 0 ? payload.itemTotal : result.imported} 条）",
-        );
-        EventBus.instance.emit(Constant.kUpdateHistory, 0);
-        SyncProgressDialog.dismiss();
-      }
-    } catch (e) {
-      SyncProgressDialog.dismiss();
-      SmartDialog.showToast("同步失败:$e");
-      Log.logPrint(e);
-    }
-  }
-
-  void onReceiveShieldWord(RoomSyncPayload payload) async {
-    try {
-      SyncProgressDialog.show(_stageProgress("接收屏蔽词", payload));
-      final stopwatch = Stopwatch()..start();
-      var jsonBody = json.decode(payload.content);
-      if (jsonBody is! List) {
-        throw const FormatException("屏蔽词格式不是数组");
-      }
-      final result = await BulkDataImportService.importShieldValues(
-        jsonBody,
-        overwrite: payload.overlay,
-        onProgress: _wrapPayloadProgress(payload),
-      );
-      stopwatch.stop();
-      Log.i(
-        "房间同步屏蔽词完成：${result.logSummary} bytes=${payload.content.length} elapsed=${stopwatch.elapsedMilliseconds}ms",
-      );
-      if (payload.isLastChunk) {
-        SmartDialog.showToast(
-          "已同步屏蔽词（${payload.itemTotal > 0 ? payload.itemTotal : result.imported} 条）",
-        );
-        SyncProgressDialog.dismiss();
-      }
-    } catch (e) {
-      SyncProgressDialog.dismiss();
-      SmartDialog.showToast("同步失败:$e");
-      Log.logPrint(e);
-    }
+  void _abortChunkBatch(
+    String batchMapKey,
+    _IncomingChunkBatch batch,
+    String label,
+    String message,
+  ) {
+    batch.aborted = true;
+    _chunkBatches[batchMapKey] = batch;
+    SyncProgressDialog.dismiss();
+    SmartDialog.showToast("同步失败：$message，请重新完整发送$label");
   }
 
   void onReceiveBiliAccount(RoomSyncPayload payload) async {
@@ -897,4 +957,26 @@ class RemoteSyncRoomController extends BaseController {
     signalR.dispose();
     super.onClose();
   }
+}
+
+typedef _ChunkImporter = Future<BulkImportResult> Function(
+  dynamic rawItems, {
+  bool overwrite,
+  SyncProgressCallback? onProgress,
+});
+
+class _IncomingChunkBatch {
+  final String key;
+  final int chunkTotal;
+  final int itemTotal;
+  int nextIndex = 1;
+  int imported = 0;
+  int skipped = 0;
+  bool aborted = false;
+
+  _IncomingChunkBatch({
+    required this.key,
+    required this.chunkTotal,
+    required this.itemTotal,
+  });
 }

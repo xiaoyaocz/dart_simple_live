@@ -488,11 +488,16 @@ class SignalRService {
     Map<String, dynamic> message,
     StreamController<RoomSyncPayload> controller,
   ) {
-    final payload = message["payload"];
-    if (payload is! Map) {
+    final rawPayload = message["payload"];
+    if (rawPayload is! Map) {
       return;
     }
-    controller.add(RoomSyncPayload.fromMap(Map<String, dynamic>.from(payload)));
+    final payload = Map<String, dynamic>.from(rawPayload);
+    final from = message["from"];
+    if (from is Map && from["connectionId"] != null) {
+      payload["senderId"] = from["connectionId"].toString();
+    }
+    controller.add(RoomSyncPayload.fromMap(payload));
   }
 
   void _handleSocketError(Object error, StackTrace stackTrace) {
@@ -669,6 +674,8 @@ class RoomSyncPayload {
   final int itemStart;
   final int itemEnd;
   final int itemTotal;
+  final String? batchId;
+  final String? senderId;
 
   const RoomSyncPayload({
     required this.overlay,
@@ -678,6 +685,8 @@ class RoomSyncPayload {
     this.itemStart = 0,
     this.itemEnd = 0,
     this.itemTotal = 0,
+    this.batchId,
+    this.senderId,
   });
 
   factory RoomSyncPayload.fromMap(Map<String, dynamic> payload) {
@@ -689,6 +698,8 @@ class RoomSyncPayload {
       itemStart: _readInt(payload["itemStart"], fallback: 0),
       itemEnd: _readInt(payload["itemEnd"], fallback: 0),
       itemTotal: _readInt(payload["itemTotal"], fallback: 0),
+      batchId: payload["batchId"]?.toString(),
+      senderId: payload["senderId"]?.toString(),
     );
   }
 

@@ -16,6 +16,7 @@ import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
+import 'package:simple_live_app/modules/follow_user/follow_tag_membership.dart';
 import 'package:simple_live_app/services/bulk_data_import_service.dart';
 import 'package:simple_live_app/services/current_room_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
@@ -143,7 +144,219 @@ class FollowService extends GetxService {
     DBService.instance.updateFollowTag(tag);
     // 查找并修改
     var index = followTagList.indexWhere((oTag) => oTag.id == tag.id);
-    followTagList[index] = tag;
+    if (index >= 0) {
+      followTagList[index] = tag;
+    }
+  }
+
+  /// 获取一个关注当前所属的真实标签。
+  List<FollowUserTag> getTagsForFollow(String followId) {
+    return FollowTagMembership.tagsOf(followId, followTagList);
+  }
+
+  /// 批量替换关注的标签集合。
+  ///
+  /// 空 [tagIds] 表示移动到“全部”，即清除所有真实标签关系。
+  Future<void> setFollowTagIds(
+    Iterable<String> followIds,
+    Iterable<String> tagIds,
+  ) async {
+    final idSet = followIds.toSet();
+    if (idSet.isEmpty) {
+      return;
+    }
+    final targetIds = tagIds.toSet();
+    final tags = followTagList.toList();
+    final changedTagIds = FollowTagMembership.replaceTagIds(
+      tags: tags,
+      followIds: idSet,
+      targetTagIds: targetIds,
+    );
+
+    final follows = _loadFollowsByIds(idSet);
+    FollowTagMembership.syncPrimaryTagNames(follows, tags);
+
+    await DBService.instance.addFollows(follows);
+    await DBService.instance.updateFollowTags(
+      tags.where((tag) => changedTagIds.contains(tag.id)),
+    );
+    _syncLoadedFollows(follows);
+    followTagList.refresh();
+  }
+
+  /// 增量加入标签，不覆盖关注已有的其他标签。
+  Future<void> addFollowsToTag(
+    Iterable<String> followIds,
+    String tagId,
+  ) async {
+    final idSet = followIds.toSet();
+    final tag = followTagList.firstWhereOrNull((item) => item.id == tagId) ??
+        DBService.instance.getFollowTagList().firstWhereOrNull(
+              (item) => item.id == tagId,
+            );
+    if (idSet.isEmpty || tag == null) {
+      return;
+    }
+
+    final changed = FollowTagMembership.addToTag(tag: tag, followIds: idSet);
+    final follows = _loadFollowsByIds(idSet);
+    FollowTagMembership.syncPrimaryTagNames(follows, followTagList);
+
+    await DBService.instance.addFollows(follows);
+    if (changed) {
+      await DBService.instance.updateFollowTag(tag);
+    }
+    _syncLoadedFollows(follows);
+    _upsertTag(tag);
+  }
+
+  /// 从指定标签移除，不影响其他标签。
+  Future<void> removeFollowsFromTag(
+    Iterable<String> followIds,
+    String tagId,
+  ) async {
+    final idSet = followIds.toSet();
+    final tag = followTagList.firstWhereOrNull((item) => item.id == tagId);
+    if (idSet.isEmpty || tag == null) {
+      return;
+    }
+
+    final changed = FollowTagMembership.removeFromTag(
+      tag: tag,
+      followIds: idSet,
+    );
+    final follows = _loadFollowsByIds(idSet);
+    FollowTagMembership.syncPrimaryTagNames(follows, followTagList);
+
+    await DBService.instance.addFollows(follows);
+    if (changed) {
+      await DBService.instance.updateFollowTag(tag);
+    }
+    _syncLoadedFollows(follows);
+    followTagList.refresh();
+  }
+
+  /// 批量设置特别关注。
+  Future<void> setSpecialFollowForIds(
+    Iterable<String> followIds,
+    bool value,
+  ) async {
+    final idSet = followIds.toSet();
+    if (idSet.isEmpty) {
+      return;
+    }
+    if (value) {
+      unawaited(LiveNotificationService.requestPermissionIfNeeded());
+    }
+    final follows = _loadFollowsByIds(idSet);
+    for (final follow in follows) {
+      follow.isSpecialFollow = value;
+      if (value) {
+        _liveNotifyReadyIds.add(follow.id);
+        if (follow.liveStatus.value == 2) {
+          _liveNotifySentIds.add(follow.id);
+        }
+      } else {
+        _liveNotifySentIds.remove(follow.id);
+      }
+    }
+    await DBService.instance.addFollows(follows);
+    _syncLoadedFollows(follows);
+  }
+
+  /// 批量取消本地关注，并清理所有标签关系。
+  Future<void> deleteFollows(Iterable<String> followIds) async {
+    final idSet = followIds.toSet();
+    if (idSet.isEmpty) {
+      return;
+    }
+
+    final changedTags = <FollowUserTag>[];
+    for (final tag in followTagList) {
+      final before = tag.userId.length;
+      tag.userId.removeWhere(idSet.contains);
+      if (tag.userId.length != before) {
+        changedTags.add(tag);
+      }
+    }
+
+    await DBService.instance.deleteFollows(idSet);
+    await DBService.instance.updateFollowTags(changedTags);
+    for (final id in idSet) {
+      _liveNotifyReadyIds.remove(id);
+      _liveNotifySentIds.remove(id);
+    }
+    followList.removeWhere((item) => idSet.contains(item.id));
+    liveList.removeWhere((item) => idSet.contains(item.id));
+    notLiveList.removeWhere((item) => idSet.contains(item.id));
+    followTagList.refresh();
+  }
+
+  /// 旧版本只有 [FollowUser.tag] 单标签字段，启动时补齐标签成员关系。
+  Future<void> reconcileLegacyTagMemberships() async {
+    final tags = DBService.instance.getFollowTagList();
+    final follows = DBService.instance.getFollowList();
+    final tagsByName = <String, FollowUserTag>{
+      for (final tag in tags) tag.tag: tag,
+    };
+    final changedTags = <FollowUserTag>[];
+
+    for (final follow in follows) {
+      final legacyName = follow.tag.trim();
+      if (legacyName.isEmpty ||
+          legacyName == FollowTagMembership.defaultTagName) {
+        continue;
+      }
+
+      var tag = tagsByName[legacyName];
+      if (tag == null) {
+        tag = await DBService.instance.addFollowTag(legacyName);
+        if (tag == null) {
+          continue;
+        }
+        tags.add(tag);
+        tagsByName[legacyName] = tag;
+      }
+      if (!tag.userId.contains(follow.id)) {
+        tag.userId.add(follow.id);
+        if (!changedTags.contains(tag)) {
+          changedTags.add(tag);
+        }
+      }
+    }
+
+    await DBService.instance.updateFollowTags(changedTags);
+    followTagList.assignAll(DBService.instance.getFollowTagList());
+  }
+
+  List<FollowUser> _loadFollowsByIds(Set<String> ids) {
+    final result = <FollowUser>[];
+    for (final id in ids) {
+      final follow = DBService.instance.followBox.get(id);
+      if (follow != null) {
+        result.add(follow);
+      }
+    }
+    return result;
+  }
+
+  void _syncLoadedFollows(List<FollowUser> follows) {
+    for (final follow in follows) {
+      final index = followList.indexWhere((item) => item.id == follow.id);
+      if (index >= 0) {
+        followList[index] = follow;
+      }
+    }
+    followList.refresh();
+  }
+
+  void _upsertTag(FollowUserTag tag) {
+    final index = followTagList.indexWhere((item) => item.id == tag.id);
+    if (index >= 0) {
+      followTagList[index] = tag;
+    } else {
+      followTagList.add(tag);
+    }
   }
 
   // 根据标签筛选数据
@@ -215,6 +428,7 @@ class FollowService extends GetxService {
   }) async {
     var list = DBService.instance.getFollowList();
     getAllTagList();
+    await reconcileLegacyTagMemberships();
     if (list.isEmpty) {
       updating.value = false;
       _resetRefreshProgress();

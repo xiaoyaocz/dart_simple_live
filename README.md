@@ -19,7 +19,7 @@
 
 > [!IMPORTANT]
 >
-> 从 Flutter 版迁移关注或观看记录到 Rust 版时，可使用 [配置转换工具](https://show.june6699.top/convert)。转换在浏览器本地完成，不会上传账号 Cookie 或完整配置包。
+> 从 Flutter 版迁移关注或观看记录到 Rust 版时，可使用 [配置转换工具](https://show.june6699.top/convert)。转换在浏览器本地完成，不会上传账号 Cookie 或完整配置包。该工具源码见 [simple-live-rust-converter](https://github.com/June6699/simple-live-rust-converter)。
 >
 
 <p align="center">

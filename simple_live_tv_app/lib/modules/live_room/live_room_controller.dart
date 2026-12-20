@@ -544,10 +544,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     final limit = AppSettingsController.instance.volumeBoostEnable.value
         ? PlayerVolumePolicy.maxVolume
         : PlayerVolumePolicy.baseVolume;
-    final target =
-        (AppSettingsController.instance.playerVolume.value + delta)
-            .clamp(0.0, limit)
-            .toDouble();
+    final target = (AppSettingsController.instance.playerVolume.value + delta)
+        .clamp(0.0, limit)
+        .toDouble();
     AppSettingsController.instance.setPlayerVolume(target);
     if (target > 0 && muted.value) {
       muted.value = false;
@@ -1046,8 +1045,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
       addHistory();
       // online == -1 表示平台未下发房间级人数（未知），界面按 0 展示，
       // 不把 -1 透传给显示层
-      online.value =
-          detail.value!.online < 0 ? 0 : detail.value!.online;
+      online.value = detail.value!.online < 0 ? 0 : detail.value!.online;
       liveStatus.value = detail.value!.status || detail.value!.isRecord;
       if (liveStatus.value) {
         _autoSwitchOfflineHops = 0;
@@ -1687,7 +1685,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     // }
 
     var id = "${site.id}_$roomId";
-    DBService.instance.deleteFollow(id);
+    await FollowUserService.instance.deleteFollowsByIds([id]);
     followed.value = false;
     specialFollowed.value = false;
     EventBus.instance.emit(Constant.kUpdateFollow, id);
@@ -1769,8 +1767,7 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
 
   /// 手动切台候选源：轮播列表开启且非空时使用轮播列表的在播成员（#154），
   /// 否则使用关注在播列表
-  Future<List<({String siteId, String roomId})>>
-      _manualSwitchChannels() async {
+  Future<List<({String siteId, String roomId})>> _manualSwitchChannels() async {
     if (AppSettingsController.instance.autoSwitchListEnabled.value) {
       final playlist = AutoSwitchListService.instance;
       if (playlist.items.isNotEmpty) {
@@ -1792,8 +1789,8 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
   /// 手动切台落在轮播成员上时同步顺序模式游标
   void _syncPlaylistCursor(String siteId, String roomId) {
     final playlist = AutoSwitchListService.instance;
-    final index =
-        playlist.items.indexWhere((e) => e.siteId == siteId && e.roomId == roomId);
+    final index = playlist.items
+        .indexWhere((e) => e.siteId == siteId && e.roomId == roomId);
     if (index >= 0) {
       playlist.cursor = index;
     }

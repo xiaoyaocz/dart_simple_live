@@ -13,6 +13,7 @@ import 'package:simple_live_tv_app/app/sites.dart';
 import 'package:simple_live_tv_app/app/utils.dart';
 import 'package:simple_live_tv_app/routes/app_navigation.dart';
 import 'package:simple_live_tv_app/models/db/follow_user_tag.dart';
+import 'package:simple_live_tv_app/modules/follow_user/follow_sort.dart';
 import 'package:simple_live_tv_app/services/current_room_service.dart';
 import 'package:simple_live_tv_app/services/db_service.dart';
 import 'package:simple_live_tv_app/services/follow_user_service.dart';
@@ -145,8 +146,7 @@ class _FollowUserPageState extends State<FollowUserPage> {
   KeyEventResult _handleShortcutKey(FocusNode node, KeyEvent event) {
     final service = FollowUserService.instance;
     final key = event.logicalKey;
-    final isHorizontal =
-        key == LogicalKeyboardKey.arrowLeft ||
+    final isHorizontal = key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.arrowRight;
 
     if (event is KeyUpEvent) {
@@ -165,8 +165,7 @@ class _FollowUserPageState extends State<FollowUserPage> {
 
     // 焦点在页面空白节点时确认键直接刷新（进页瞬间焦点尚未落到卡片的兜底）
     if (event is KeyDownEvent &&
-        (key == LogicalKeyboardKey.select ||
-            key == LogicalKeyboardKey.enter) &&
+        (key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.enter) &&
         FocusManager.instance.primaryFocus == _pageFocusNode) {
       service.refreshCurrentPageStatus();
       return KeyEventResult.handled;
@@ -287,9 +286,8 @@ class _FollowUserPageState extends State<FollowUserPage> {
     final pageBefore = service.currentDisplayPage.value;
     final layout = _layoutSpec();
     final focusedIndex = _focusedCardIndex() ?? -1;
-    final restoreColumn = focusedIndex >= 0
-        ? focusedIndex % layout.crossAxisCount
-        : 0;
+    final restoreColumn =
+        focusedIndex >= 0 ? focusedIndex % layout.crossAxisCount : 0;
     if (next) {
       service.goToNextPage();
     } else {
@@ -358,6 +356,33 @@ class _FollowUserPageState extends State<FollowUserPage> {
                   onTap: _showDisplayDialog,
                 ),
                 AppStyle.hGap16,
+                Obx(() {
+                  final service = FollowUserService.instance;
+                  return HighlightButton(
+                    focusNode: AppFocusNode(),
+                    iconData: Icons.sort,
+                    text: service.sortType.value.label,
+                    onTap: _showSortDialog,
+                  );
+                }),
+                AppStyle.hGap16,
+                Obx(() {
+                  final service = FollowUserService.instance;
+                  return HighlightButton(
+                    focusNode: AppFocusNode(),
+                    iconData:
+                        service.batchMode.value ? Icons.close : Icons.checklist,
+                    text: service.batchMode.value ? "退出多选" : "多选",
+                    onTap: () {
+                      if (service.batchMode.value) {
+                        service.exitBatchMode();
+                      } else {
+                        service.enterBatchMode();
+                      }
+                    },
+                  );
+                }),
+                AppStyle.hGap16,
                 HighlightButton(
                   focusNode: AppFocusNode(),
                   iconData: Icons.label_outline,
@@ -388,8 +413,8 @@ class _FollowUserPageState extends State<FollowUserPage> {
                     final revision =
                         FollowUserService.instance.dataRevision.value;
                     final layout = _layoutSpec();
-                    final items = FollowUserService.instance.list
-                        .toList(growable: false);
+                    final items =
+                        FollowUserService.instance.list.toList(growable: false);
                     if (AppSettingsController
                             .instance.followShowLiveCover.value &&
                         !FollowUserService.instance.updating.value &&
@@ -409,8 +434,9 @@ class _FollowUserPageState extends State<FollowUserPage> {
                       padding: EdgeInsets.only(
                         left: 48.w,
                         right: 48.w,
-                        bottom:
-                            FollowUserService.instance.paginationEnabled.value
+                        bottom: FollowUserService.instance.batchMode.value
+                            ? 150.w
+                            : FollowUserService.instance.paginationEnabled.value
                                 ? 120.w
                                 : 24.w,
                       ),
@@ -425,49 +451,103 @@ class _FollowUserPageState extends State<FollowUserPage> {
                         final item = items[i];
                         final isCurrent = "${item.siteId}_${item.roomId}" ==
                             CurrentRoomService.instance.currentKey;
-                        return AnchorCard(
-                          face: item.face,
-                          name: item.userName,
-                          roomTitle: item.roomTitle,
-                          roomCover: item.roomCover,
-                          siteId: item.siteId,
-                          liveStatus: item.liveStatus.value,
-                          roomId: item.roomId,
-                          playing: isCurrent,
-                          showLiveCover: AppSettingsController
-                              .instance.followShowLiveCover.value,
-                          displayStyle: layout.displayStyle,
-                          autofocus: isCurrent,
-                          focusNode: _focusNodeFor(item.id),
-                          onLongSelect:
-                              FollowUserService
-                              .instance.refreshCurrentPageStatus,
-                          onTap: () async {
-                            final resolved = await FollowUserService.instance
-                                .resolveFollowBeforeEnter(item);
-                            final site = Sites.allSites[resolved.siteId];
-                            if (site == null) {
-                              return;
-                            }
-                            AppNavigator.toLiveRoomDetail(
-                              site: site,
-                              roomId: resolved.roomId,
-                            );
-                          },
+                        final service = FollowUserService.instance;
+                        final batchMode = service.batchMode.value;
+                        final selected =
+                            service.selectedFollowIds.contains(item.id);
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            AnchorCard(
+                              face: item.face,
+                              name: item.userName,
+                              roomTitle: item.roomTitle,
+                              roomCover: item.roomCover,
+                              siteId: item.siteId,
+                              liveStatus: item.liveStatus.value,
+                              roomId: item.roomId,
+                              playing: isCurrent,
+                              showLiveCover: AppSettingsController
+                                  .instance.followShowLiveCover.value,
+                              displayStyle: layout.displayStyle,
+                              autofocus: isCurrent,
+                              focusNode: _focusNodeFor(item.id),
+                              onLongSelect: () {
+                                if (service.batchMode.value) {
+                                  service.toggleSelected(item.id);
+                                } else {
+                                  service.refreshCurrentPageStatus();
+                                }
+                              },
+                              onTap: () async {
+                                if (service.batchMode.value) {
+                                  service.toggleSelected(item.id);
+                                  return;
+                                }
+                                final resolved = await service
+                                    .resolveFollowBeforeEnter(item);
+                                final site = Sites.allSites[resolved.siteId];
+                                if (site == null) {
+                                  return;
+                                }
+                                AppNavigator.toLiveRoomDetail(
+                                  site: site,
+                                  roomId: resolved.roomId,
+                                );
+                              },
+                            ),
+                            if (batchMode)
+                              Positioned(
+                                top: 12.w,
+                                right: 12.w,
+                                child: IgnorePointer(
+                                  child: Icon(
+                                    selected
+                                        ? Icons.check_circle
+                                        : Icons.radio_button_unchecked,
+                                    color: selected
+                                        ? Colors.lightGreenAccent
+                                        : Colors.white70,
+                                    size: 44.w,
+                                  ),
+                                ),
+                              ),
+                            if (batchMode && selected)
+                              IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    borderRadius: AppStyle.radius16,
+                                    border: Border.all(
+                                      color: Colors.lightGreenAccent,
+                                      width: 4.w,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         );
                       },
                     );
                   }),
-                  Obx(
-                    () => FollowUserService.instance.paginationEnabled.value
+                  Obx(() {
+                    final service = FollowUserService.instance;
+                    if (service.batchMode.value) {
+                      return Positioned(
+                        left: 48.w,
+                        right: 48.w,
+                        bottom: 24.w,
+                        child: _buildBatchActionBar(),
+                      );
+                    }
+                    return service.paginationEnabled.value
                         ? Positioned(
                             left: 48.w,
                             right: 48.w,
                             bottom: 24.w,
                             child: _buildFloatingPaginationBar(),
                           )
-                        : const SizedBox.shrink(),
-                  ),
+                        : const SizedBox.shrink();
+                  }),
                 ],
               ),
             ),
@@ -479,8 +559,10 @@ class _FollowUserPageState extends State<FollowUserPage> {
 
   Widget _buildActiveFilterBar() {
     final settings = AppSettingsController.instance;
+    final service = FollowUserService.instance;
     final labels = <String>[
       "样式：${_displayStyleLabel(settings.followDisplayStyle.value)}",
+      "排序：${service.sortType.value.label}${service.sortDescending.value ? " ↓" : " ↑"}",
       if (FollowUserService.instance.selectedTagName.value !=
           FollowUserService.allTagName)
         "标签：${FollowUserService.instance.selectedTagName.value}",
@@ -586,7 +668,8 @@ class _FollowUserPageState extends State<FollowUserPage> {
                   .toList(),
             ),
             AppStyle.vGap24,
-            Text("标签管理", style: AppStyle.titleStyleWhite.copyWith(fontSize: 26.w)),
+            Text("标签管理",
+                style: AppStyle.titleStyleWhite.copyWith(fontSize: 26.w)),
             AppStyle.vGap16,
             Wrap(
               spacing: 16.w,
@@ -650,17 +733,27 @@ class _FollowUserPageState extends State<FollowUserPage> {
   /// 批量把已有关注加入标签：多选关注后一次性加入
   Future<void> _showFollowPickerForTag(FollowUserTag tag) async {
     final candidates = FollowUserService.instance.allList
-        .where((item) => item.tag.trim() != tag.tag.trim())
+        .where((item) => !tag.userId.contains(item.id))
         .toList();
     if (candidates.isEmpty) {
       SmartDialog.showToast("该标签已包含全部关注");
       return;
     }
     final selected = <String>{};
+    var keyword = "";
     await Utils.showSystemRightDialog(
       width: 760.w,
       child: StatefulBuilder(
         builder: (context, setState) {
+          final visibleCandidates = keyword.isEmpty
+              ? candidates
+              : candidates
+                  .where(
+                    (item) => item.userName
+                        .toLowerCase()
+                        .contains(keyword.toLowerCase()),
+                  )
+                  .toList();
           return ListView(
             padding: AppStyle.edgeInsetsA24,
             children: [
@@ -671,7 +764,67 @@ class _FollowUserPageState extends State<FollowUserPage> {
                 style: AppStyle.subTextStyleWhite,
               ),
               AppStyle.vGap16,
-              ...candidates.map(
+              Wrap(
+                spacing: 12.w,
+                runSpacing: 12.w,
+                children: [
+                  HighlightButton(
+                    focusNode: AppFocusNode(),
+                    iconData: Icons.search,
+                    text: keyword.isEmpty ? "搜索" : "搜索：$keyword",
+                    onTap: () async {
+                      final result = await Utils.showEditTextDialog(
+                        keyword,
+                        title: "搜索主播",
+                        hintText: "按主播名过滤当前候选",
+                        confirm: "搜索",
+                        validate: (_) => true,
+                      );
+                      if (result != null) {
+                        setState(() => keyword = result.trim());
+                      }
+                    },
+                  ),
+                  HighlightButton(
+                    focusNode: AppFocusNode(),
+                    iconData: Icons.select_all,
+                    text: "全选结果",
+                    onTap: () => setState(() {
+                      for (final item in visibleCandidates) {
+                        selected.add(item.id);
+                      }
+                    }),
+                  ),
+                  HighlightButton(
+                    focusNode: AppFocusNode(),
+                    iconData: Icons.swap_horiz,
+                    text: "反选结果",
+                    onTap: () => setState(() {
+                      for (final item in visibleCandidates) {
+                        if (!selected.remove(item.id)) {
+                          selected.add(item.id);
+                        }
+                      }
+                    }),
+                  ),
+                  HighlightButton(
+                    focusNode: AppFocusNode(),
+                    iconData: Icons.clear,
+                    text: "清空已选",
+                    onTap: () => setState(selected.clear),
+                  ),
+                ],
+              ),
+              AppStyle.vGap16,
+              if (visibleCandidates.isEmpty)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24.w),
+                  child: Text(
+                    keyword.isEmpty ? "没有可添加的关注" : "没有匹配的主播",
+                    style: AppStyle.subTextStyleWhite,
+                  ),
+                ),
+              ...visibleCandidates.map(
                 (item) => Padding(
                   padding: EdgeInsets.only(bottom: 12.w),
                   child: HighlightButton(
@@ -762,7 +915,7 @@ class _FollowUserPageState extends State<FollowUserPage> {
 
   Future<void> _showDeleteTagDialog(FollowUserTag tag) async {
     final result = await Utils.showAlertDialog(
-      "确定删除标签“${tag.tag}”吗？\n该标签下的关注将移回“${FollowUserService.allTagName}”。",
+      "确定删除标签“${tag.tag}”吗？\n只会删除标签关系，不会取消关注；仍有其他标签的主播会保留剩余标签。",
       title: "删除标签",
     );
     if (!result) {
@@ -893,6 +1046,227 @@ class _FollowUserPageState extends State<FollowUserPage> {
       focusNode: AppFocusNode(),
       text: label,
       onTap: onTap,
+    );
+  }
+
+  Widget _buildBatchActionBar() {
+    final service = FollowUserService.instance;
+    return Center(
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 12.w),
+        decoration: BoxDecoration(
+          color: Colors.black.withAlpha(190),
+          borderRadius: AppStyle.radius16,
+          border: Border.all(color: Colors.white24),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Obx(
+            () => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  "已选 ${service.selectedFollowIds.length}",
+                  style: AppStyle.textStyleWhite.copyWith(fontSize: 28.w),
+                ),
+                AppStyle.hGap16,
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.select_all,
+                  text: "全选",
+                  onTap: service.selectAllDisplayed,
+                ),
+                AppStyle.hGap12,
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.swap_horiz,
+                  text: "反选",
+                  onTap: service.invertSelectionDisplayed,
+                ),
+                AppStyle.hGap12,
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.label_outline,
+                  text: "标签",
+                  onTap: service.selectedFollowIds.isEmpty
+                      ? null
+                      : _showBatchTagDialog,
+                ),
+                AppStyle.hGap12,
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.star,
+                  text: "特别关注",
+                  onTap: service.selectedFollowIds.isEmpty
+                      ? null
+                      : () => service.setSpecialFollowForIds(
+                            service.selectedFollowIds,
+                            true,
+                          ),
+                ),
+                AppStyle.hGap12,
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.star_border,
+                  text: "取消特别",
+                  onTap: service.selectedFollowIds.isEmpty
+                      ? null
+                      : () => service.setSpecialFollowForIds(
+                            service.selectedFollowIds,
+                            false,
+                          ),
+                ),
+                AppStyle.hGap12,
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.delete_outline,
+                  text: "取消关注",
+                  onTap: service.selectedFollowIds.isEmpty
+                      ? null
+                      : _confirmBatchDelete,
+                ),
+                AppStyle.hGap12,
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.close,
+                  text: "退出",
+                  onTap: service.exitBatchMode,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmBatchDelete() async {
+    final service = FollowUserService.instance;
+    final count = service.selectedFollowIds.length;
+    final confirmed = await Utils.showAlertDialog(
+      "确定取消关注选中的 $count 个主播吗？此操作会同时移除其标签关系。",
+      title: "批量取消关注",
+      confirm: "取消关注",
+    );
+    if (!confirmed) {
+      return;
+    }
+    final ids = service.selectedFollowIds.toList();
+    await service.deleteFollowsByIds(ids);
+    service.exitBatchMode();
+    SmartDialog.showToast("已取消关注 $count 个主播");
+  }
+
+  void _showBatchTagDialog() {
+    final service = FollowUserService.instance;
+    final selectedIds = service.selectedFollowIds.toSet();
+    if (selectedIds.isEmpty) {
+      return;
+    }
+    Utils.showSystemRightDialog(
+      width: 760.w,
+      child: Obx(
+        () => ListView(
+          padding: AppStyle.edgeInsetsA24,
+          children: [
+            Text(
+              "批量设置标签（${selectedIds.length}）",
+              style: AppStyle.titleStyleWhite,
+            ),
+            AppStyle.vGap12,
+            Text(
+              "勾选表示全部属于该标签，半选表示部分属于；点按标签可增量加入或整体移除。",
+              style: AppStyle.subTextStyleWhite,
+            ),
+            AppStyle.vGap24,
+            HighlightButton(
+              focusNode: AppFocusNode(),
+              iconData: Icons.label_off_outlined,
+              text: "清空全部标签",
+              onTap: () => service.setFollowTagIds(selectedIds, <String>{}),
+            ),
+            AppStyle.vGap16,
+            ...service.followTagList.map((tag) {
+              final count = tag.userId.where(selectedIds.contains).length;
+              final all = count == selectedIds.length;
+              final partial = count > 0 && !all;
+              final icon = all
+                  ? Icons.check_box
+                  : partial
+                      ? Icons.indeterminate_check_box
+                      : Icons.check_box_outline_blank;
+              return Padding(
+                padding: EdgeInsets.only(bottom: 12.w),
+                child: HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: icon,
+                  text: "${tag.tag}（$count/${selectedIds.length}）",
+                  selected: all,
+                  onTap: () async {
+                    if (all) {
+                      await service.removeFollowsFromTag(
+                        selectedIds,
+                        tag.id,
+                      );
+                    } else {
+                      await service.addFollowsToTag(selectedIds, tag.id);
+                    }
+                  },
+                ),
+              );
+            }),
+            AppStyle.vGap16,
+            HighlightButton(
+              focusNode: AppFocusNode(),
+              iconData: Icons.check,
+              text: "完成",
+              onTap: Get.back,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSortDialog() {
+    final service = FollowUserService.instance;
+    Utils.showSystemRightDialog(
+      width: 720.w,
+      child: Obx(
+        () => ListView(
+          padding: AppStyle.edgeInsetsA24,
+          children: [
+            Text("关注排序", style: AppStyle.titleStyleWhite),
+            AppStyle.vGap16,
+            Text(
+              service.sortDescending.value ? "当前方向：降序" : "当前方向：升序",
+              style: AppStyle.subTextStyleWhite,
+            ),
+            AppStyle.vGap16,
+            ...FollowSortType.values.map(
+              (type) => Padding(
+                padding: EdgeInsets.only(bottom: 12.w),
+                child: HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: service.sortType.value == type
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  text: type.label,
+                  selected: service.sortType.value == type,
+                  onTap: () => service.setSortType(type),
+                ),
+              ),
+            ),
+            AppStyle.vGap16,
+            HighlightButton(
+              focusNode: AppFocusNode(),
+              iconData: Icons.swap_vert,
+              text: "切换升降序",
+              onTap: service.toggleSortDirection,
+            ),
+          ],
+        ),
+      ),
     );
   }
 

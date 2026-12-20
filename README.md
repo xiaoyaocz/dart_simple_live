@@ -17,6 +17,8 @@
 
 桌面用户可前往 [simple_live_desktop](https://github.com/xiaoyaocz/simple_live_desktop) 体验原作者 [xiaoyaocz](https://github.com/xiaoyaocz) 使用`Rust`重写的客户端，高性能、低内存占用，支持Windows、Linux、Mac。
 
+从 Flutter 版迁移关注或观看记录到 Rust 版时，可使用 [配置转换工具](https://show.june6699.top/convert)。转换在浏览器本地完成，不会上传账号 Cookie 或完整配置包。
+
 <p align="center">
     <img width="128" src="/assets/logo.png" alt="Simple Live logo">
 </p>

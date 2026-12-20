@@ -59,6 +59,8 @@ class LocalStorageService extends GetxService {
   static const String kFollowRefreshOnEnter = "FollowRefreshOnEnter";
   static const String kFollowShowLiveCover = "FollowShowLiveCover";
   static const String kFollowTagPanelExpanded = "FollowTagPanelExpanded";
+  static const String kHistorySortType = "HistorySortType";
+  static const String kHistorySortDescending = "HistorySortDescending";
   static const String kRememberWindowPlacement = "RememberWindowPlacement";
   static const String kDesktopWindowBounds = "DesktopWindowBounds";
   static const String kDesktopWindowMaximized = "DesktopWindowMaximized";

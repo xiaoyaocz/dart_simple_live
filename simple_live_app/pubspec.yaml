@@ -86,6 +86,7 @@ dependencies:
     sdk: flutter
   sherpa_onnx: 1.13.4
   xml: ^6.6.1
+  lpinyin: ^2.0.3
 
 dev_dependencies:
   flutter_lints: ^2.0.0

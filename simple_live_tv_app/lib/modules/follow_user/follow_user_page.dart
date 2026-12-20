@@ -452,9 +452,6 @@ class _FollowUserPageState extends State<FollowUserPage> {
                         final isCurrent = "${item.siteId}_${item.roomId}" ==
                             CurrentRoomService.instance.currentKey;
                         final service = FollowUserService.instance;
-                        final batchMode = service.batchMode.value;
-                        final selected =
-                            service.selectedFollowIds.contains(item.id);
                         return Stack(
                           fit: StackFit.expand,
                           children: [
@@ -496,34 +493,45 @@ class _FollowUserPageState extends State<FollowUserPage> {
                                 );
                               },
                             ),
-                            if (batchMode)
-                              Positioned(
-                                top: 12.w,
-                                right: 12.w,
-                                child: IgnorePointer(
-                                  child: Icon(
-                                    selected
-                                        ? Icons.check_circle
-                                        : Icons.radio_button_unchecked,
-                                    color: selected
-                                        ? Colors.lightGreenAccent
-                                        : Colors.white70,
-                                    size: 44.w,
-                                  ),
-                                ),
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: Obx(() {
+                                  if (!service.batchMode.value) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  final selected = service.selectedFollowIds
+                                      .contains(item.id);
+                                  return Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      Positioned(
+                                        top: 12.w,
+                                        right: 12.w,
+                                        child: Icon(
+                                          selected
+                                              ? Icons.check_circle
+                                              : Icons.radio_button_unchecked,
+                                          color: selected
+                                              ? Colors.lightGreenAccent
+                                              : Colors.white70,
+                                          size: 44.w,
+                                        ),
+                                      ),
+                                      if (selected)
+                                        DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            borderRadius: AppStyle.radius16,
+                                            border: Border.all(
+                                              color: Colors.lightGreenAccent,
+                                              width: 4.w,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                }),
                               ),
-                            if (batchMode && selected)
-                              IgnorePointer(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    borderRadius: AppStyle.radius16,
-                                    border: Border.all(
-                                      color: Colors.lightGreenAccent,
-                                      width: 4.w,
-                                    ),
-                                  ),
-                                ),
-                              ),
+                            ),
                           ],
                         );
                       },
@@ -883,18 +891,31 @@ class _FollowUserPageState extends State<FollowUserPage> {
     );
   }
 
-  Future<void> _showAddTagDialog() async {
+  Future<void> _showAddTagDialog({Set<String>? assignFollowIds}) async {
     final result = await Utils.showEditTextDialog(
       "",
-      title: "新增标签",
+      title: assignFollowIds == null ? "新增标签" : "新建标签并加入所选",
       hintText: "最多${DBService.followTagMaxLength}个字符",
-      confirm: "添加",
-      validate: (e) => e.trim().length <= DBService.followTagMaxLength,
+      confirm: assignFollowIds == null ? "添加" : "创建并加入",
+      validate: (e) =>
+          e.trim().isNotEmpty &&
+          e.trim().length <= DBService.followTagMaxLength,
     );
     if (result == null) {
       return;
     }
-    await FollowUserService.instance.addTag(result);
+    final service = FollowUserService.instance;
+    final name = result.trim();
+    final success = await service.addTag(name);
+    if (!success || assignFollowIds == null || assignFollowIds.isEmpty) {
+      return;
+    }
+    for (final tag in service.followTagList) {
+      if (tag.tag == name) {
+        await service.addFollowsToTag(assignFollowIds, tag.id);
+        break;
+      }
+    }
   }
 
   Future<void> _showRenameTagDialog(FollowUserTag tag) async {
@@ -1179,6 +1200,13 @@ class _FollowUserPageState extends State<FollowUserPage> {
               style: AppStyle.subTextStyleWhite,
             ),
             AppStyle.vGap24,
+            HighlightButton(
+              focusNode: AppFocusNode(),
+              iconData: Icons.add,
+              text: "新建标签并加入所选",
+              onTap: () => _showAddTagDialog(assignFollowIds: selectedIds),
+            ),
+            AppStyle.vGap12,
             HighlightButton(
               focusNode: AppFocusNode(),
               iconData: Icons.label_off_outlined,

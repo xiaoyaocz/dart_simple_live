@@ -168,7 +168,6 @@ class HistoryPage extends GetView<HistoryController> {
                 physics: const NeverScrollableScrollPhysics(),
                 itemBuilder: (_, i) {
                   var item = controller.list[i];
-                  final selected = controller.selectedIds.contains(item.id);
                   return Stack(
                     children: [
                       AnchorCard(
@@ -186,15 +185,19 @@ class HistoryPage extends GetView<HistoryController> {
                         Positioned(
                           top: 16.w,
                           right: 16.w,
-                          child: Icon(
-                            selected
-                                ? Icons.check_circle
-                                : Icons.radio_button_unchecked,
-                            size: 44.w,
-                            color: selected
-                                ? Colors.lightGreenAccent
-                                : Colors.white70,
-                          ),
+                          child: Obx(() {
+                            final selected =
+                                controller.selectedIds.contains(item.id);
+                            return Icon(
+                              selected
+                                  ? Icons.check_circle
+                                  : Icons.radio_button_unchecked,
+                              size: 44.w,
+                              color: selected
+                                  ? Colors.lightGreenAccent
+                                  : Colors.white70,
+                            );
+                          }),
                         ),
                     ],
                   );

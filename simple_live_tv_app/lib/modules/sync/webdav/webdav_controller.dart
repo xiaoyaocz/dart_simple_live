@@ -329,19 +329,13 @@ class WebDavController extends BaseController {
       EventBus.instance.emit(Constant.kUpdateFollow, 0);
       Log.i('已恢复关注用户列表：${result.logSummary}');
     } else if (file.name == _userFollowTagsJsonName && isSyncFollows.value) {
-      final summary = await ProfileBackupService.instance.importProfileJson(
-        utf8.decode(file.content),
+      final result = await BulkDataImportService.importFollowTags(
+        jsonData,
         overwrite: true,
-        options: const ProfileImportOptions(
-          settings: false,
-          shields: false,
-          follows: true,
-          histories: false,
-        ),
         onProgress: SyncProgressDialog.update,
       );
       EventBus.instance.emit(Constant.kUpdateFollow, 0);
-      Log.i('已恢复关注标签：${summary.message}');
+      Log.i('已恢复关注标签：${result.logSummary}');
     } else if (file.name == _userHistoriesJsonName && isSyncHistories.value) {
       final result = await BulkDataImportService.importHistories(
         jsonData,

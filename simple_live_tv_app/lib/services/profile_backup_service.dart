@@ -12,7 +12,6 @@ import 'package:simple_live_tv_app/services/bulk_data_import_service.dart';
 import 'package:simple_live_tv_app/services/db_service.dart';
 import 'package:simple_live_tv_app/services/douyu_account_service.dart';
 import 'package:simple_live_tv_app/services/douyin_account_service.dart';
-import 'package:simple_live_tv_app/services/follow_user_service.dart';
 import 'package:simple_live_tv_app/services/iptv_service.dart';
 import 'package:simple_live_tv_app/services/kuaishou_account_service.dart';
 import 'package:simple_live_tv_app/services/huya_account_service.dart';
@@ -219,6 +218,8 @@ class ProfileBackupService extends GetxService {
       await _importFollowTags(
         _readPayloadList(payload, const ["followUserTags", "followTags"]),
         summary,
+        overwrite,
+        onProgress,
       );
     }
     if (options.histories) {
@@ -653,53 +654,20 @@ class ProfileBackupService extends GetxService {
     summary.skipped += result.skipped;
   }
 
-  /// 导入自定义标签（与手机端配置包兼容）；成员关系以 FollowUser.tag 冗余字段重建
+  /// 导入标签实体与多对多成员关系；非覆盖模式按 ID/名称自动合并。
   Future<void> _importFollowTags(
     dynamic rawTags,
     ProfileImportSummary summary,
+    bool overwrite,
+    SyncProgressCallback? onProgress,
   ) async {
-    if (rawTags is! List || rawTags.isEmpty) {
-      return;
-    }
-    int imported = 0;
-    for (final item in rawTags) {
-      if (item is! Map) {
-        continue;
-      }
-      final tagName = item["tag"]?.toString().trim() ?? "";
-      if (tagName.isEmpty ||
-          tagName == FollowUserService.allTagName ||
-          tagName.length > DBService.followTagMaxLength) {
-        continue;
-      }
-      if (DBService.instance.getFollowTagExistByTag(tagName)) {
-        continue;
-      }
-      final tag = await DBService.instance.addFollowTag(tagName);
-      if (tag == null) {
-        continue;
-      }
-      imported++;
-    }
-    // 依据关注数据补全每个标签的成员列表
-    final follows = DBService.instance.getFollowList();
-    for (final tag in DBService.instance.getFollowTagList()) {
-      final memberIds = follows
-          .where((e) => e.tag.trim() == tag.tag)
-          .map((e) => e.id)
-          .toSet();
-      bool changed = false;
-      for (final id in memberIds) {
-        if (!tag.userId.contains(id)) {
-          tag.userId.add(id);
-          changed = true;
-        }
-      }
-      if (changed) {
-        await DBService.instance.updateFollowTag(tag);
-      }
-    }
-    summary.followTags += imported;
+    final result = await BulkDataImportService.importFollowTags(
+      rawTags,
+      overwrite: overwrite,
+      onProgress: onProgress,
+    );
+    summary.followTags += result.imported;
+    summary.skipped += result.skipped;
   }
 
   Future<void> _importHistories(

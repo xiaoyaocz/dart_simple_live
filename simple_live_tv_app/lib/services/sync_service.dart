@@ -290,6 +290,8 @@ class SyncService extends GetxService {
     shelf.Request request,
   ) async {
     try {
+      final overlay =
+          int.parse(request.requestedUri.queryParameters['overlay'] ?? '0');
       final chunk = _readSyncChunk(request);
       final body = await request.readAsString();
       SyncProgressDialog.show(_stageProgress("接收标签", chunk));
@@ -300,17 +302,17 @@ class SyncService extends GetxService {
         throw const FormatException("标签列表格式不是数组");
       }
 
-      SyncProgressDialog.update(
-        SyncProgress(
-          stage: "接收标签",
-          current: chunk.itemEnd,
-          total: chunk.itemTotal,
-          message: "标签成员已随关注数据同步",
-        ),
+      final result = await BulkDataImportService.importFollowTags(
+        jsonBody,
+        overwrite: overlay == 1 && chunk.chunkIndex <= 1,
+        onProgress: _wrapChunkProgress(chunk),
       );
 
       if (chunk.isLastChunk) {
-        SyncProgressDialog.dismiss();
+        _finishSyncImport(
+          successMessage: '已同步标签列表（${result.imported} 条）',
+          eventName: Constant.kUpdateFollow,
+        );
       }
 
       return toJsonResponse({

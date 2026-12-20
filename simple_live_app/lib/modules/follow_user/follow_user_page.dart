@@ -10,6 +10,7 @@ import 'package:simple_live_app/app/platform_utils.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/models/db/follow_user.dart';
 import 'package:simple_live_app/models/db/follow_user_tag.dart';
+import 'package:simple_live_app/modules/follow_user/follow_sort.dart';
 import 'package:simple_live_app/modules/follow_user/follow_user_controller.dart';
 import 'package:simple_live_app/services/current_room_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
@@ -42,6 +43,23 @@ class FollowUserPage extends GetView<FollowUserController> {
             tooltip: "显示与筛选",
             onPressed: () => _showDisplaySheet(context),
             icon: const Icon(Icons.tune),
+          ),
+          IconButton(
+            tooltip: "排序方式",
+            onPressed: () => _showSortSheet(context),
+            icon: const Icon(Icons.sort),
+          ),
+          Obx(
+            () => controller.batchMode.value
+                ? TextButton(
+                    onPressed: controller.exitBatchMode,
+                    child: Text("退出(${controller.selectedFollowIds.length})"),
+                  )
+                : TextButton.icon(
+                    onPressed: () => controller.enterBatchMode(),
+                    icon: const Icon(Icons.checklist),
+                    label: const Text("批量"),
+                  ),
           ),
           Obx(
             () => Visibility(
@@ -208,6 +226,11 @@ class FollowUserPage extends GetView<FollowUserController> {
                 ),
         ),
       ),
+      bottomNavigationBar: Obx(
+        () => controller.batchMode.value
+            ? _buildBatchActionBar(context)
+            : const SizedBox.shrink(),
+      ),
       body: Stack(
         children: [
           Column(
@@ -271,22 +294,34 @@ class FollowUserPage extends GetView<FollowUserController> {
                               final isCurrent =
                                   "${item.siteId}_${item.roomId}" ==
                                       CurrentRoomService.instance.currentKey;
+                              final batchMode = controller.batchMode.value;
+                              final batchSelected = controller.selectedFollowIds
+                                  .contains(item.id);
                               return FollowUserItem(
                                 item: item,
                                 style: layout.itemStyle,
                                 showLiveCover: AppSettingsController
                                     .instance.followShowLiveCover.value,
-                                multiSelectMode:
+                                multiSelectMode: batchMode ||
                                     controller.multiSelectMode.value,
-                                selectedForMultiRoom:
-                                    controller.isSelectedForMultiRoom(item),
-                                onSpecialTap: () {
-                                  controller.toggleSpecialFollow(item);
-                                },
-                                onRemove: () {
-                                  controller.removeItem(item);
-                                },
+                                selectedForMultiRoom: batchMode
+                                    ? batchSelected
+                                    : controller.isSelectedForMultiRoom(item),
+                                onSpecialTap: batchMode
+                                    ? null
+                                    : () {
+                                        controller.toggleSpecialFollow(item);
+                                      },
+                                onRemove: batchMode
+                                    ? null
+                                    : () {
+                                        controller.removeItem(item);
+                                      },
                                 onTap: () {
+                                  if (batchMode) {
+                                    controller.toggleBatchSelection(item);
+                                    return;
+                                  }
                                   if (PlatformUtils.supportsInlineMultiRoom &&
                                       controller.multiSelectMode.value) {
                                     controller.toggleMultiRoomItem(item);
@@ -295,6 +330,10 @@ class FollowUserPage extends GetView<FollowUserController> {
                                   controller.openFollowRoom(item);
                                 },
                                 onLongPress: () {
+                                  if (batchMode) {
+                                    controller.toggleBatchSelection(item);
+                                    return;
+                                  }
                                   setFollowTagDialog(item);
                                 },
                                 playing: isCurrent,
@@ -460,8 +499,7 @@ class FollowUserPage extends GetView<FollowUserController> {
           final expanded = controller.tagPanelExpanded.value;
           final colorScheme = Theme.of(context).colorScheme;
           final activeToggles = <String>[
-            if (AppSettingsController.instance.followOnlyLive.value)
-              "仅开播",
+            if (AppSettingsController.instance.followOnlyLive.value) "仅开播",
             if (AppSettingsController.instance.followRefreshOnEnter.value)
               "自动刷新",
           ];
@@ -547,7 +585,9 @@ class FollowUserPage extends GetView<FollowUserController> {
                       AppStyle.hGap8,
                       Text(
                         expanded ? "收起" : "展开",
-                        style: Theme.of(context).textTheme.bodySmall
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
                             ?.copyWith(color: colorScheme.primary),
                       ),
                       Icon(
@@ -579,8 +619,8 @@ class FollowUserPage extends GetView<FollowUserController> {
                                     controller.filterTagOptions.map((tag) {
                                   return FilterButton(
                                     text: tag.tag,
-                                    selected:
-                                        controller.selectedTagId.value == tag.id,
+                                    selected: controller.selectedTagId.value ==
+                                        tag.id,
                                     onTap: () => controller.setSelectedTag(tag),
                                   );
                                 }).toList(),
@@ -617,8 +657,7 @@ class FollowUserPage extends GetView<FollowUserController> {
                               scrollDirection: Axis.horizontal,
                               child: Wrap(
                                 spacing: 12,
-                                children:
-                                    controller.groupOptions.map((option) {
+                                children: controller.groupOptions.map((option) {
                                   return FilterButton(
                                     text: option.title,
                                     selected:
@@ -639,6 +678,206 @@ class FollowUserPage extends GetView<FollowUserController> {
             ],
           );
         }),
+      ),
+    );
+  }
+
+  Widget _buildBatchActionBar(BuildContext context) {
+    final selectedCount = controller.selectedFollowIds.length;
+    return BottomAppBar(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            Text("已选 $selectedCount 项"),
+            AppStyle.hGap12,
+            TextButton(
+              onPressed: controller.selectAllFiltered,
+              child: Text("全选(${controller.filteredCount})"),
+            ),
+            TextButton(
+              onPressed: controller.invertFilteredSelection,
+              child: const Text("反选"),
+            ),
+            FilledButton.icon(
+              onPressed: selectedCount == 0
+                  ? null
+                  : () => _showBatchTagDialog(context),
+              icon: const Icon(Icons.label_outline),
+              label: const Text("标签"),
+            ),
+            AppStyle.hGap8,
+            FilledButton.tonalIcon(
+              onPressed: selectedCount == 0
+                  ? null
+                  : () => controller.batchSetSpecial(true),
+              icon: const Icon(Icons.star),
+              label: const Text("特别关注"),
+            ),
+            AppStyle.hGap8,
+            TextButton.icon(
+              onPressed: selectedCount == 0 ? null : controller.batchUnfollow,
+              icon: const Icon(Icons.delete_outline),
+              label: const Text("取消关注"),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSortSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Obx(
+            () => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: AppStyle.edgeInsetsA12,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      "排序方式",
+                      style: Theme.of(sheetContext).textTheme.titleMedium,
+                    ),
+                  ),
+                ),
+                for (final type in FollowSortType.values)
+                  ListTile(
+                    leading: Icon(
+                      controller.sortType.value == type
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                    ),
+                    title: Text(type.label),
+                    onTap: () {
+                      controller.setFollowSortType(type);
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(
+                    controller.sortDescending.value
+                        ? Icons.arrow_downward
+                        : Icons.arrow_upward,
+                  ),
+                  title: Text(controller.sortDescending.value ? "降序" : "升序"),
+                  onTap: controller.toggleFollowSortDirection,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showBatchTagDialog(BuildContext context) {
+    final selectedIds = controller.selectedFollowIds.toSet();
+    if (selectedIds.isEmpty) {
+      return;
+    }
+    final tags = controller.userTagList.toList();
+    if (tags.isEmpty) {
+      SmartDialog.showToast("还没有标签，请先在标签管理中创建");
+      return;
+    }
+
+    bool? initialState(FollowUserTag tag) {
+      final count = tag.userId.where(selectedIds.contains).length;
+      if (count == 0) {
+        return false;
+      }
+      if (count == selectedIds.length) {
+        return true;
+      }
+      return null;
+    }
+
+    final initial = {for (final tag in tags) tag.id: initialState(tag)};
+    final current = {...initial};
+
+    Get.dialog(
+      StatefulBuilder(
+        builder: (dialogContext, setState) {
+          return AlertDialog(
+            title: Text("设置 ${selectedIds.length} 个关注的标签"),
+            content: SizedBox(
+              width: 380,
+              height: 420,
+              child: ListView(
+                children: [
+                  Padding(
+                    padding: AppStyle.edgeInsetsB8,
+                    child: Text(
+                      "半选表示所选主播中只有部分属于该标签；勾选会批量加入，取消会批量移除。",
+                      style: Theme.of(dialogContext).textTheme.bodySmall,
+                    ),
+                  ),
+                  for (final tag in tags)
+                    CheckboxListTile(
+                      tristate: true,
+                      value: current[tag.id],
+                      title: Text(tag.tag),
+                      subtitle: Text("${tag.userId.length} 个成员"),
+                      onChanged: (value) {
+                        setState(() => current[tag.id] = value);
+                      },
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () async {
+                  final removeIds = tags
+                      .where((tag) => tag.userId.isNotEmpty)
+                      .map((tag) => tag.id)
+                      .toSet();
+                  Get.back();
+                  await controller.batchUpdateTags(
+                    addTagIds: const {},
+                    removeTagIds: removeIds,
+                  );
+                },
+                child: const Text("清空全部标签"),
+              ),
+              TextButton(
+                onPressed: () => Get.back(),
+                child: const Text("取消"),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  final addIds = <String>{};
+                  final removeIds = <String>{};
+                  for (final tag in tags) {
+                    final before = initial[tag.id];
+                    final after = current[tag.id];
+                    if (after == true && before != true) {
+                      addIds.add(tag.id);
+                    } else if (after == false && before != false) {
+                      removeIds.add(tag.id);
+                    }
+                  }
+                  Get.back();
+                  await controller.batchUpdateTags(
+                    addTagIds: addIds,
+                    removeTagIds: removeIds,
+                  );
+                },
+                child: const Text("应用"),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1071,7 +1310,7 @@ class FollowUserPage extends GetView<FollowUserController> {
     );
   }
 
-  /// 多选关注并加入指定标签
+  /// 多选关注并加入指定标签。增量加入，不覆盖关注已有的其他标签。
   void showFollowPickerForTag(FollowUserTag tag) {
     final follows = FollowService.instance.followList.toList();
     if (follows.isEmpty) {
@@ -1079,9 +1318,28 @@ class FollowUserPage extends GetView<FollowUserController> {
       return;
     }
     final selected = <String>{};
+    var keyword = "";
+
     Get.dialog(
       StatefulBuilder(
         builder: (context, setState) {
+          final normalizedKeyword = keyword.trim().toLowerCase();
+          final visibleFollows = normalizedKeyword.isEmpty
+              ? follows
+              : follows
+                  .where(
+                    (item) =>
+                        item.userName
+                            .toLowerCase()
+                            .contains(normalizedKeyword) ||
+                        item.roomId.toLowerCase().contains(normalizedKeyword),
+                  )
+                  .toList();
+          final selectableIds = visibleFollows
+              .where((item) => !tag.userId.contains(item.id))
+              .map((item) => item.id)
+              .toSet();
+
           return AlertDialog(
             contentPadding: const EdgeInsets.all(16.0),
             shape: RoundedRectangleBorder(
@@ -1089,53 +1347,106 @@ class FollowUserPage extends GetView<FollowUserController> {
             ),
             title: Text('添加关注到「${tag.tag}」'),
             content: SizedBox(
-              width: 320,
-              height: 400,
-              child: ListView.builder(
-                itemCount: follows.length,
-                itemBuilder: (context, index) {
-                  final item = follows[index];
-                  final alreadyInTag = tag.userId.contains(item.id);
-                  return CheckboxListTile(
-                    dense: true,
-                    value: selected.contains(item.id) || alreadyInTag,
-                    onChanged: alreadyInTag
-                        ? null
-                        : (checked) {
-                            setState(() {
-                              checked == true
-                                  ? selected.add(item.id)
-                                  : selected.remove(item.id);
-                            });
-                          },
-                    title: Text(
-                      item.userName,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: alreadyInTag ? Colors.grey : null,
+              width: 380,
+              height: 460,
+              child: Column(
+                children: [
+                  TextField(
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: "搜索主播名或房间号",
+                      prefixIcon: Icon(Icons.search),
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (value) => setState(() => keyword = value),
+                  ),
+                  AppStyle.vGap8,
+                  Row(
+                    children: [
+                      TextButton(
+                        onPressed: selectableIds.isEmpty
+                            ? null
+                            : () => setState(
+                                  () => selected.addAll(selectableIds),
+                                ),
+                        child: const Text("全选结果"),
                       ),
+                      TextButton(
+                        onPressed: selectableIds.isEmpty
+                            ? null
+                            : () => setState(() {
+                                  for (final id in selectableIds) {
+                                    if (!selected.remove(id)) {
+                                      selected.add(id);
+                                    }
+                                  }
+                                }),
+                        child: const Text("反选"),
+                      ),
+                      TextButton(
+                        onPressed: selected.isEmpty
+                            ? null
+                            : () => setState(selected.clear),
+                        child: const Text("清空"),
+                      ),
+                    ],
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: visibleFollows.length,
+                      itemBuilder: (context, index) {
+                        final item = visibleFollows[index];
+                        final alreadyInTag = tag.userId.contains(item.id);
+                        final tagNames = controller
+                            .tagsOfFollow(item.id)
+                            .map((e) => e.tag)
+                            .join("、");
+                        return CheckboxListTile(
+                          dense: true,
+                          value: selected.contains(item.id) || alreadyInTag,
+                          onChanged: alreadyInTag
+                              ? null
+                              : (checked) {
+                                  setState(() {
+                                    checked == true
+                                        ? selected.add(item.id)
+                                        : selected.remove(item.id);
+                                  });
+                                },
+                          title: Text(
+                            item.userName,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: alreadyInTag ? Colors.grey : null,
+                            ),
+                          ),
+                          subtitle: Text(
+                            alreadyInTag
+                                ? "已在该标签"
+                                : (tagNames.isEmpty ? "当前无标签" : tagNames),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        );
+                      },
                     ),
-                    subtitle: Text(
-                      alreadyInTag ? "已在该标签" : "当前标签：${item.tag}",
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                  );
-                },
+                  ),
+                ],
               ),
             ),
             actions: [
               TextButton(onPressed: () => Get.back(), child: const Text("取消")),
-              TextButton(
+              FilledButton(
                 onPressed: selected.isEmpty
                     ? null
                     : () async {
+                        final ids = selected.toList();
                         Get.back();
-                        final (added, _) = await controller.moveFollowsToTag(
-                          selected.toList(),
-                          tag,
-                        );
+                        final (added, skipped) =
+                            await controller.moveFollowsToTag(ids, tag);
                         SmartDialog.showToast(
-                          "已添加 $added 个关注到「${tag.tag}」",
+                          "已添加 $added 个，跳过 $skipped 个已在标签内的关注",
                         );
                       },
                 child: Text("加入(${selected.length})"),

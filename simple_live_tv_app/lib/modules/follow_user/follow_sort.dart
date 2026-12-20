@@ -57,57 +57,75 @@ List<FollowUser> sortFollowUsers(
   DateTime? Function(String followId)? lastWatchedAt,
 }) {
   final items = source.toList();
-  items.sort((a, b) {
-    if (type == FollowSortType.smart) {
-      return _compareSmart(a, b);
-    }
-
-    var result = 0;
-    switch (type) {
-      case FollowSortType.addTime:
-        result = a.addTime.compareTo(b.addTime);
-        break;
-      case FollowSortType.userName:
-        result = textSortKey(a.userName).compareTo(textSortKey(b.userName));
-        break;
-      case FollowSortType.site:
-        final aName = siteName?.call(a.siteId) ?? a.siteId;
-        final bName = siteName?.call(b.siteId) ?? b.siteId;
-        result = textSortKey(aName).compareTo(textSortKey(bName));
-        if (result == 0) {
-          result = textSortKey(a.userName).compareTo(textSortKey(b.userName));
-        }
-        break;
-      case FollowSortType.liveStatus:
-        result = _liveBucket(a).compareTo(_liveBucket(b));
-        if (result == 0) {
-          result = _compareSmart(a, b);
-        }
-        break;
-      case FollowSortType.lastWatched:
-        result = _compareLastWatched(
-          a,
-          b,
-          descending: descending,
-          lastWatchedAt: lastWatchedAt,
-        );
-        break;
-      case FollowSortType.smart:
-        break;
-    }
-
-    if (type != FollowSortType.lastWatched && descending) {
-      result = -result;
-    }
-    if (result == 0 && type != FollowSortType.addTime) {
-      result = b.addTime.compareTo(a.addTime);
-    }
-    if (result == 0) {
-      result = a.id.compareTo(b.id);
-    }
-    return result;
-  });
+  items.sort(
+    (a, b) => compareFollowUsers(
+      a,
+      b,
+      type: type,
+      descending: descending,
+      siteName: siteName,
+      lastWatchedAt: lastWatchedAt,
+    ),
+  );
   return items;
+}
+
+int compareFollowUsers(
+  FollowUser a,
+  FollowUser b, {
+  required FollowSortType type,
+  required bool descending,
+  String Function(String siteId)? siteName,
+  DateTime? Function(String followId)? lastWatchedAt,
+}) {
+  if (type == FollowSortType.smart) {
+    return _compareSmart(a, b);
+  }
+
+  var result = 0;
+  switch (type) {
+    case FollowSortType.addTime:
+      result = a.addTime.compareTo(b.addTime);
+      break;
+    case FollowSortType.userName:
+      result = textSortKey(a.userName).compareTo(textSortKey(b.userName));
+      break;
+    case FollowSortType.site:
+      final aName = siteName?.call(a.siteId) ?? a.siteId;
+      final bName = siteName?.call(b.siteId) ?? b.siteId;
+      result = textSortKey(aName).compareTo(textSortKey(bName));
+      if (result == 0) {
+        result = textSortKey(a.userName).compareTo(textSortKey(b.userName));
+      }
+      break;
+    case FollowSortType.liveStatus:
+      result = _liveBucket(a).compareTo(_liveBucket(b));
+      if (result == 0) {
+        result = _compareSmart(a, b);
+      }
+      break;
+    case FollowSortType.lastWatched:
+      result = _compareLastWatched(
+        a,
+        b,
+        descending: descending,
+        lastWatchedAt: lastWatchedAt,
+      );
+      break;
+    case FollowSortType.smart:
+      break;
+  }
+
+  if (type != FollowSortType.lastWatched && descending) {
+    result = -result;
+  }
+  if (result == 0 && type != FollowSortType.addTime) {
+    result = b.addTime.compareTo(a.addTime);
+  }
+  if (result == 0) {
+    result = a.id.compareTo(b.id);
+  }
+  return result;
 }
 
 int _compareSmart(FollowUser a, FollowUser b) {

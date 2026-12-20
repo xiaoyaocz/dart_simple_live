@@ -14,6 +14,9 @@ import 'package:simple_live_tv_app/app/sites.dart';
 import 'package:simple_live_tv_app/app/utils.dart';
 import 'package:simple_live_tv_app/models/db/follow_user.dart';
 import 'package:simple_live_tv_app/models/db/follow_user_tag.dart';
+import 'package:simple_live_tv_app/modules/follow_user/follow_sort.dart'
+    as follow_sort;
+import 'package:simple_live_tv_app/modules/follow_user/follow_tag_membership.dart';
 import 'package:simple_live_tv_app/services/current_room_service.dart';
 import 'package:simple_live_tv_app/services/db_service.dart';
 import 'package:simple_live_tv_app/services/local_storage_service.dart';
@@ -65,6 +68,13 @@ class FollowUserService extends BasePageController<FollowUser> {
   var updating = false.obs;
   var refreshProgress = const FollowRefreshProgress.idle().obs;
 
+  /// 列表排序与批量选择状态
+  late final Rx<follow_sort.FollowSortType> sortType;
+  late final RxBool sortDescending;
+  final RxBool batchMode = false.obs;
+  final RxSet<String> selectedFollowIds = <String>{}.obs;
+  Map<String, DateTime> _lastWatchedMap = {};
+
   Timer? updateTimer;
   Timer? _refreshProgressResetTimer;
   bool needUpdate = true;
@@ -81,6 +91,15 @@ class FollowUserService extends BasePageController<FollowUser> {
 
   @override
   void onInit() {
+    final storage = LocalStorageService.instance;
+    sortType = follow_sort
+        .followSortTypeFromStorage(
+          storage.getValue(LocalStorageService.kFollowSortType, ""),
+        )
+        .obs;
+    sortDescending =
+        storage.getValue(LocalStorageService.kFollowSortDescending, true).obs;
+
     subscription = EventBus.instance.listen(Constant.kUpdateFollow, (p0) {
       needUpdate = false;
       refreshData(forceStatus: false);
@@ -205,6 +224,10 @@ class FollowUserService extends BasePageController<FollowUser> {
 
   void loadLocalList() {
     pageSize = AppSettingsController.instance.followPageSize.value;
+    _lastWatchedMap = {
+      for (final item in DBService.instance.historyBox.values)
+        item.id: item.updateTime,
+    };
     allList.assignAll(
       _sortFollowUsers(
           _distinctFollowUsers(DBService.instance.getFollowList())),
@@ -420,23 +443,46 @@ class FollowUserService extends BasePageController<FollowUser> {
     );
   }
 
+  Set<String>? _selectedTagMemberIds() {
+    final tagName = selectedTagName.value;
+    if (tagName == allTagName) {
+      return null;
+    }
+    final tag = followTagList.firstWhereOrNull((e) => e.tag == tagName);
+    return tag?.userId.toSet() ?? <String>{};
+  }
+
+  int _compareForDisplay(FollowUser a, FollowUser b) {
+    return follow_sort.compareFollowUsers(
+      a,
+      b,
+      type: sortType.value,
+      descending: sortDescending.value,
+      siteName: (siteId) => Sites.allSites[siteId]?.name ?? siteId,
+      lastWatchedAt: (id) => _lastWatchedMap[id],
+    );
+  }
+
   List<FollowUser> _buildDisplaySource() {
     return buildFollowDisplayList(
       allList,
       tagName: selectedTagName.value,
+      tagMemberIds: _selectedTagMemberIds(),
       onlyLive: AppSettingsController.instance.followOnlyLive.value,
       keyword: searchKeyword.value,
+      comparator: _compareForDisplay,
     );
   }
 
   List<FollowUser> _buildSelectedTagList() {
     final tagName = selectedTagName.value;
-    if (tagName == allTagName) {
+    final memberIds = _selectedTagMemberIds();
+    if (tagName == allTagName || memberIds == null) {
       return _sortFollowUsers(_distinctFollowUsers(allList));
     }
     return _sortFollowUsers(
       _distinctFollowUsers(
-        allList.where((item) => item.tag.trim() == tagName),
+        allList.where((item) => memberIds.contains(item.id)),
       ),
     );
   }
@@ -450,6 +496,63 @@ class FollowUserService extends BasePageController<FollowUser> {
   void _validateSelectedTag() {
     if (!tagOptions.contains(selectedTagName.value)) {
       selectedTagName.value = allTagName;
+    }
+  }
+
+  void setSortType(follow_sort.FollowSortType type) {
+    sortType.value = type;
+    if (sortDescending.value != type.defaultDescending) {
+      sortDescending.value = type.defaultDescending;
+    }
+    LocalStorageService.instance.setValue(
+      LocalStorageService.kFollowSortType,
+      type.name,
+    );
+    LocalStorageService.instance.setValue(
+      LocalStorageService.kFollowSortDescending,
+      sortDescending.value,
+    );
+    currentDisplayPage.value = 1;
+    sortList();
+  }
+
+  void toggleSortDirection() {
+    sortDescending.value = !sortDescending.value;
+    LocalStorageService.instance.setValue(
+      LocalStorageService.kFollowSortDescending,
+      sortDescending.value,
+    );
+    currentDisplayPage.value = 1;
+    sortList();
+  }
+
+  void enterBatchMode([String? followId]) {
+    batchMode.value = true;
+    if (followId != null) {
+      toggleSelected(followId);
+    }
+  }
+
+  void exitBatchMode() {
+    batchMode.value = false;
+    selectedFollowIds.clear();
+  }
+
+  void toggleSelected(String followId) {
+    if (!selectedFollowIds.remove(followId)) {
+      selectedFollowIds.add(followId);
+    }
+  }
+
+  void selectAllDisplayed() {
+    selectedFollowIds
+      ..clear()
+      ..addAll(_buildDisplaySource().map((item) => item.id));
+  }
+
+  void invertSelectionDisplayed() {
+    for (final item in _buildDisplaySource()) {
+      toggleSelected(item.id);
     }
   }
 
@@ -503,27 +606,21 @@ class FollowUserService extends BasePageController<FollowUser> {
       return false;
     }
     final oldName = tag.tag;
-    tag.tag = tagName;
-    await DBService.instance.updateFollowTag(tag);
-    // 同步成员的冗余字符串
-    for (final id in tag.userId) {
-      final follow = DBService.instance.followBox.get(id);
-      if (follow != null && follow.tag.trim() == oldName) {
-        follow.tag = tagName;
-        await DBService.instance.addFollow(follow);
-      }
-    }
-    // 旧数据可能存在"字符串有、实体成员缺"的关注，一并修正
     for (final item in allList) {
       if (item.tag.trim() == oldName && !tag.userId.contains(item.id)) {
-        item.tag = tagName;
-        await DBService.instance.addFollow(item);
         tag.userId.add(item.id);
       }
     }
-    if (tag.userId.isNotEmpty) {
-      await DBService.instance.updateFollowTag(tag);
-    }
+    tag.tag = tagName;
+    await DBService.instance.updateFollowTag(tag);
+
+    final members = tag.userId
+        .map(DBService.instance.followBox.get)
+        .whereType<FollowUser>()
+        .toList();
+    FollowTagMembership.syncPrimaryTagNames(members, followTagList);
+    await DBService.instance.addFollows(members);
+
     final index = followTagList.indexWhere((e) => e.id == tag.id);
     if (index >= 0) {
       followTagList[index] = tag;
@@ -534,110 +631,193 @@ class FollowUserService extends BasePageController<FollowUser> {
     return true;
   }
 
-  /// 删除标签：成员归还"全部"，删除实体
+  /// 删除标签：仅移除该标签关系，主播仍可保留其他标签。
   Future<bool> deleteTag(FollowUserTag tag) async {
-    for (final id in List<String>.from(tag.userId)) {
-      final follow = DBService.instance.followBox.get(id);
-      if (follow != null && follow.tag.trim() == tag.tag) {
-        follow.tag = allTagName;
-        await DBService.instance.addFollow(follow);
-      }
-    }
+    final memberIds = List<String>.from(tag.userId);
     await DBService.instance.deleteFollowTag(tag.id);
-    followTagList.remove(tag);
-    for (final item in allList) {
-      if (item.tag.trim() == tag.tag) {
-        item.tag = allTagName;
-        await DBService.instance.addFollow(item);
-      }
-    }
+    followTagList.removeWhere((item) => item.id == tag.id);
+
+    final members = memberIds
+        .map(DBService.instance.followBox.get)
+        .whereType<FollowUser>()
+        .toList();
+    FollowTagMembership.syncPrimaryTagNames(members, followTagList);
+    await DBService.instance.addFollows(members);
+
     if (selectedTagName.value == tag.tag) {
       selectedTagName.value = allTagName;
     }
-    return true;
-  }
-
-  /// 把关注移动到目标标签（直播间"设置标签"入口使用），等价手机端 setItemTag
-  Future<bool> setItemTag(FollowUser item, String targetTagName) async {
-    final currentName = item.tag.trim();
-    if (currentName == targetTagName) {
-      return true;
-    }
-    if (targetTagName != allTagName) {
-      final targetTag = followTagList.firstWhereOrNull(
-        (e) => e.tag.trim() == targetTagName,
-      );
-      if (targetTag == null) {
-        SmartDialog.showToast("标签不存在：$targetTagName");
-        return false;
-      }
-      if (!targetTag.userId.contains(item.id)) {
-        targetTag.userId.add(item.id);
-        await DBService.instance.updateFollowTag(targetTag);
-      }
-    }
-    if (currentName != allTagName) {
-      final currentTag = followTagList.firstWhereOrNull(
-        (e) => e.tag.trim() == currentName,
-      );
-      if (currentTag != null && currentTag.userId.remove(item.id)) {
-        await DBService.instance.updateFollowTag(currentTag);
-      }
-    }
-    item.tag = targetTagName;
-    await DBService.instance.addFollow(item);
     EventBus.instance.emit(Constant.kUpdateFollow, null);
     return true;
   }
 
-  /// 把一批关注加入目标标签（标签管理"添加关注"入口）。
-  /// 已在目标标签内的自动跳过；成员关系与 FollowUser.tag 冗余字符串同步修正。
-  /// 返回实际加入数。
+  /// 直播间快捷设置标签：选择真实标签时增量加入，选择“全部”时清空标签关系。
+  Future<bool> setItemTag(FollowUser item, String targetTagName) async {
+    if (targetTagName == allTagName) {
+      await setFollowTagIds([item.id], <String>{});
+      return true;
+    }
+
+    final targetTag = followTagList.firstWhereOrNull(
+      (e) => e.tag.trim() == targetTagName,
+    );
+    if (targetTag == null) {
+      SmartDialog.showToast("标签不存在：$targetTagName");
+      return false;
+    }
+    await addFollowsToTag([item.id], targetTag.id);
+    return true;
+  }
+
+  /// 把一批关注增量加入目标标签，不影响它们已有的其他标签。
+  /// 返回实际新增成员数。
   Future<int> moveFollowsToTag(
     List<String> followIds,
     FollowUserTag targetTag,
   ) async {
-    final target = followTagList
-        .firstWhereOrNull((e) => e.id == targetTag.id);
-    if (target == null) {
-      SmartDialog.showToast("目标标签不存在");
+    final before = targetTag.userId.length;
+    final changed = await addFollowsToTag(followIds, targetTag.id);
+    if (!changed) {
       return 0;
     }
-    final ids = followIds.toSet().toList();
-    var added = 0;
-    for (final id in ids) {
-      final follow = DBService.instance.followBox.get(id);
-      if (follow == null) {
-        continue;
-      }
-      // 已在目标标签内：跳过（保证成员唯一）
-      if (target.userId.contains(follow.id)) {
-        continue;
-      }
-      // 从旧的标签实体移除（"全部"没有实体）
-      final currentName = follow.tag.trim();
-      if (currentName != allTagName) {
-        final currentTag = followTagList.firstWhereOrNull(
-          (e) => e.tag.trim() == currentName,
-        );
-        if (currentTag != null && currentTag.userId.remove(follow.id)) {
-          await DBService.instance.updateFollowTag(currentTag);
-        }
-      }
-      target.userId.add(follow.id);
-      follow.tag = target.tag;
-      await DBService.instance.addFollow(follow);
-      added += 1;
+    final latest = followTagList.firstWhereOrNull((e) => e.id == targetTag.id);
+    return latest == null ? 0 : latest.userId.length - before;
+  }
+
+  /// 用 [tagIds] 整体替换所选关注的标签集合，用于批量标签编辑。
+  Future<void> setFollowTagIds(
+    Iterable<String> followIds,
+    Set<String> tagIds,
+  ) async {
+    final ids = followIds.toSet();
+    if (ids.isEmpty) {
+      return;
     }
-    if (added > 0) {
-      await DBService.instance.updateFollowTag(target);
-      final index = followTagList.indexWhere((e) => e.id == target.id);
-      if (index >= 0) {
-        followTagList[index] = target;
-      }
-      EventBus.instance.emit(Constant.kUpdateFollow, null);
+    final changedTagIds = FollowTagMembership.replaceTagIds(
+      tags: followTagList,
+      followIds: ids,
+      targetTagIds: tagIds,
+    );
+    await _persistTagChanges(changedTagIds);
+
+    final follows = ids
+        .map(DBService.instance.followBox.get)
+        .whereType<FollowUser>()
+        .toList();
+    FollowTagMembership.syncPrimaryTagNames(follows, followTagList);
+    await DBService.instance.addFollows(follows);
+    _afterFollowRelationsChanged();
+  }
+
+  /// 增量加入标签，不覆盖其他标签。
+  Future<bool> addFollowsToTag(
+    Iterable<String> followIds,
+    String tagId,
+  ) async {
+    final tag = followTagList.firstWhereOrNull((e) => e.id == tagId);
+    if (tag == null) {
+      return false;
     }
-    return added;
+    final changed = FollowTagMembership.addToTag(
+      tag: tag,
+      followIds: followIds,
+    );
+    if (!changed) {
+      return false;
+    }
+    await DBService.instance.updateFollowTag(tag);
+    final follows = followIds
+        .map(DBService.instance.followBox.get)
+        .whereType<FollowUser>()
+        .toList();
+    FollowTagMembership.syncPrimaryTagNames(follows, followTagList);
+    await DBService.instance.addFollows(follows);
+    _refreshTagRx(tag);
+    _afterFollowRelationsChanged();
+    return true;
+  }
+
+  /// 从单个标签移除，不影响其他标签。
+  Future<void> removeFollowsFromTag(
+    Iterable<String> followIds,
+    String tagId,
+  ) async {
+    final tag = followTagList.firstWhereOrNull((e) => e.id == tagId);
+    if (tag == null) {
+      return;
+    }
+    final changed = FollowTagMembership.removeFromTag(
+      tag: tag,
+      followIds: followIds,
+    );
+    if (!changed) {
+      return;
+    }
+    await DBService.instance.updateFollowTag(tag);
+    final follows = followIds
+        .map(DBService.instance.followBox.get)
+        .whereType<FollowUser>()
+        .toList();
+    FollowTagMembership.syncPrimaryTagNames(follows, followTagList);
+    await DBService.instance.addFollows(follows);
+    _refreshTagRx(tag);
+    _afterFollowRelationsChanged();
+  }
+
+  Future<void> setSpecialFollowForIds(
+    Iterable<String> followIds,
+    bool special,
+  ) async {
+    final follows = followIds
+        .map(DBService.instance.followBox.get)
+        .whereType<FollowUser>()
+        .toList();
+    for (final item in follows) {
+      item.isSpecialFollow = special;
+    }
+    await DBService.instance.addFollows(follows);
+    _afterFollowRelationsChanged();
+  }
+
+  Future<void> deleteFollowsByIds(Iterable<String> followIds) async {
+    final ids = followIds.toSet();
+    if (ids.isEmpty) {
+      return;
+    }
+    final changedTagIds = <String>{};
+    for (final tag in followTagList) {
+      final before = tag.userId.length;
+      tag.userId.removeWhere(ids.contains);
+      if (before != tag.userId.length) {
+        changedTagIds.add(tag.id);
+      }
+    }
+    await _persistTagChanges(changedTagIds);
+    await DBService.instance.deleteFollows(ids);
+    selectedFollowIds.removeAll(ids);
+    _afterFollowRelationsChanged();
+  }
+
+  Future<void> _persistTagChanges(Set<String> tagIds) async {
+    final tags = followTagList.where((tag) => tagIds.contains(tag.id)).toList();
+    if (tags.isNotEmpty) {
+      await DBService.instance.updateFollowTags(tags);
+    }
+    for (final tag in tags) {
+      _refreshTagRx(tag);
+    }
+  }
+
+  void _refreshTagRx(FollowUserTag tag) {
+    final index = followTagList.indexWhere((e) => e.id == tag.id);
+    if (index >= 0) {
+      followTagList[index] = tag;
+    }
+  }
+
+  void _afterFollowRelationsChanged() {
+    loadLocalList();
+    EventBus.instance.emit(Constant.kUpdateFollow, null);
   }
 
   void setSearchKeyword(String value) {
@@ -1968,12 +2148,17 @@ List<FollowUser> distinctFollowUsers(Iterable<FollowUser> items) {
 List<FollowUser> buildFollowDisplayList(
   Iterable<FollowUser> all, {
   required String tagName,
+  Set<String>? tagMemberIds,
   required bool onlyLive,
   required String keyword,
+  int Function(FollowUser, FollowUser)? comparator,
 }) {
   Iterable<FollowUser> items = all;
   if (tagName != FollowUserService.allTagName) {
-    items = items.where((item) => item.tag.trim() == tagName);
+    final memberIds = tagMemberIds;
+    items = memberIds == null
+        ? items.where((item) => item.tag.trim() == tagName)
+        : items.where((item) => memberIds.contains(item.id));
   }
   if (onlyLive) {
     items = items.where((item) => item.liveStatus.value == 2);
@@ -1984,7 +2169,9 @@ List<FollowUser> buildFollowDisplayList(
       (item) => item.userName.toLowerCase().contains(trimmed),
     );
   }
-  return distinctFollowUsers(items)..sort(compareFollowUsersValue);
+  final result = distinctFollowUsers(items);
+  result.sort(comparator ?? compareFollowUsersValue);
+  return result;
 }
 
 class DouyinFollowRefreshSummary {

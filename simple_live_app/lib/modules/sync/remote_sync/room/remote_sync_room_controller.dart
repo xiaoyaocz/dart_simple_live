@@ -16,6 +16,7 @@ import 'package:simple_live_app/services/account_sync_guard.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/bulk_data_import_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_sync_merge.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
 import 'package:simple_live_app/services/kuaishou_account_service.dart';
@@ -542,12 +543,18 @@ class RemoteSyncRoomController extends BaseController {
       var overlay = await showOverlayDialog();
       SyncProgressDialog.show(const SyncProgress(stage: "准备发送关注"));
       var users = DBService.instance.getFollowList();
+      final tagNamesByUserId = FollowSyncMerge.buildTagNameIndex(
+        DBService.instance.getFollowTagList(),
+      );
       var resp = await _sendJsonChunks(
         items: users,
         label: "关注",
         action: "SendFavorite",
         overlay: overlay,
-        toJson: (item) => item.toJson(),
+        toJson: (item) => FollowSyncMerge.followToSyncJson(
+          item,
+          tagNamesByUserId,
+        ),
       );
       if (resp.isSuccess) {
         SmartDialog.showToast("已发送关注列表");

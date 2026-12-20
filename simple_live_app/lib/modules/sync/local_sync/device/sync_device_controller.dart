@@ -11,6 +11,7 @@ import 'package:simple_live_app/services/account_sync_guard.dart';
 import 'package:simple_live_app/services/bilibili_account_service.dart';
 import 'package:simple_live_app/services/bulk_data_import_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
+import 'package:simple_live_app/services/follow_sync_merge.dart';
 import 'package:simple_live_app/services/douyin_account_service.dart';
 import 'package:simple_live_app/services/douyu_account_service.dart';
 import 'package:simple_live_app/services/kuaishou_account_service.dart';
@@ -101,11 +102,15 @@ class SyncDeviceController extends BaseController {
       SyncProgressDialog.show(const SyncProgress(stage: "准备同步关注"));
       var users = DBService.instance.getFollowList();
       var tags = DBService.instance.getFollowTagList();
+      final tagNamesByUserId = FollowSyncMerge.buildTagNameIndex(tags);
       await _syncJsonChunks(
         items: users,
         overlay: overlay,
         label: "关注",
-        toJson: (item) => item.toJson(),
+        toJson: (item) => FollowSyncMerge.followToSyncJson(
+          item,
+          tagNamesByUserId,
+        ),
         send: (body, chunkOverlay, chunkParams) {
           return request.syncFollow(
             client,

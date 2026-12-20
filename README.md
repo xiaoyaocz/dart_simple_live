@@ -4,6 +4,8 @@
 >
 > 私有开发主仓会更频繁更新；公开仓库只在阶段性整理后同步。
 
+> ### 桌面用户可前往[simple_live_desktop](https://github.com/xiaoyaocz/simple_live_desktop)体验使用Rust重写的客户端，高性能、低内存占用。
+
 <p align="center">
     <img width="128" src="/assets/logo.png" alt="Simple Live logo">
 </p>

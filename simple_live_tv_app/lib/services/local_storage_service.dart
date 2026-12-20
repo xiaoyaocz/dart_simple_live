@@ -222,6 +222,8 @@ class LocalStorageService extends GetxService {
   static const String kFollowRefreshTaskTargets = "FollowRefreshTaskTargets";
   static const String kHistorySortType = "HistorySortType";
   static const String kHistorySortDescending = "HistorySortDescending";
+  static const String kFollowSortType = "FollowSortType";
+  static const String kFollowSortDescending = "FollowSortDescending";
 
   /// 远程同步服务地址
   static const String kSyncServerUrl = "SyncServerUrl";

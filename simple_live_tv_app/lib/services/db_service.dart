@@ -52,6 +52,13 @@ class DBService extends GetxService {
     await tagBox.put(followTag.id, followTag);
   }
 
+  // 批量修改标签成员关系
+  Future updateFollowTags(Iterable<FollowUserTag> followTags) async {
+    await tagBox.putAll({
+      for (final tag in followTags) tag.id: tag,
+    });
+  }
+
   // 添加标签
   // 限制标签唯一且长度不超过8个字符，非法输入返回 null
   Future<FollowUserTag?> addFollowTag(String tag) async {
@@ -100,6 +107,10 @@ class DBService extends GetxService {
 
   Future deleteFollow(String id) async {
     await followBox.delete(id);
+  }
+
+  Future deleteFollows(Iterable<String> ids) async {
+    await followBox.deleteAll(ids);
   }
 
   History? getHistory(String id) {

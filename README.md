@@ -1,10 +1,21 @@
-> ### Release
->
-> 本仓库提供阶段性 `Release` 安装包与压缩包，见 [GitHub Releases](https://github.com/June6699/dart_simple_live/releases) 页面。
->
-> 私有开发主仓会更频繁更新；公开仓库只在阶段性整理后同步。
+## Release
 
-> ### 桌面用户可前往[simple_live_desktop](https://github.com/xiaoyaocz/simple_live_desktop)体验使用Rust重写的客户端，高性能、低内存占用。
+本仓库提供 `Release` 安装包与压缩包，见 [GitHub Releases](https://github.com/June6699/dart_simple_live/releases) 页面。
+
+当前提供下面这些平台：
+
+- Android `apk`
+- Android TV 拆分 `apk`
+- Windows `zip`
+- Windows `exe`
+- Linux `zip`
+- Linux `deb`
+- Mac `dmg`
+- iOS `ipa`
+
+## 特别说明
+
+桌面用户可前往 [simple_live_desktop](https://github.com/xiaoyaocz/simple_live_desktop) 体验原作者 [xiaoyaocz](https://github.com/xiaoyaocz) 使用`Rust`重写的客户端，高性能、低内存占用，支持Windows、Linux、Mac。
 
 <p align="center">
     <img width="128" src="/assets/logo.png" alt="Simple Live logo">
@@ -60,22 +71,6 @@ Simple Live 会继续保持开源和免费使用。赞助费用主要用于同�
     </td>
   </tr>
 </table>
-
-
-## Release 资产
-
-Release 资产会在 Windows、Android 和 TV 模拟环境完成基础验证后发布。
-
-当前提供这些正式资产：
-
-- Android `apk`
-- Android TV 拆分 `apk`
-- Windows `zip`
-- Linux `zip`
-- Linux `deb`
-- Mac `dmg`
-- iOS `ipa`
-
 ## 远程同步服务
 
 当前远程同步使用临时房间服务，默认直连自建服务器，并保留 Cloudflare Worker 作为备用：

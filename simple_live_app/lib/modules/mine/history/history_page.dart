@@ -40,7 +40,6 @@ class HistoryPage extends GetView<HistoryController> {
               itemBuilder: (_, i) {
                 var item = controller.list[i];
                 var site = Sites.allSites[item.siteId]!;
-                final selected = controller.selectedIds.contains(item.id);
                 return Dismissible(
                   key: ValueKey(item.id),
                   direction: selectionMode
@@ -67,73 +66,77 @@ class HistoryPage extends GetView<HistoryController> {
                   onDismissed: (_) {
                     controller.removeItem(item);
                   },
-                  child: ListTile(
-                    selected: selected,
-                    leading: selectionMode
-                        ? Checkbox(
-                            value: selected,
-                            onChanged: (_) => controller.toggleSelection(item),
-                          )
-                        : NetImage(
-                            item.face,
-                            width: 48,
-                            height: 48,
-                            borderRadius: 24,
-                          ),
-                    title: Text(item.userName),
-                    subtitle: Row(
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Image.asset(
-                                site.logo,
-                                width: 20,
-                              ),
-                              AppStyle.hGap4,
-                              Text(
-                                site.name,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey,
+                  child: Obx(() {
+                    final selected = controller.selectedIds.contains(item.id);
+                    return ListTile(
+                      selected: selected,
+                      leading: selectionMode
+                          ? Checkbox(
+                              value: selected,
+                              onChanged: (_) =>
+                                  controller.toggleSelection(item),
+                            )
+                          : NetImage(
+                              item.face,
+                              width: 48,
+                              height: 48,
+                              borderRadius: 24,
+                            ),
+                      title: Text(item.userName),
+                      subtitle: Row(
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Image.asset(
+                                  site.logo,
+                                  width: 20,
                                 ),
-                              ),
-                            ],
+                                AppStyle.hGap4,
+                                Text(
+                                  site.name,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        Text(
-                          Utils.parseTime(item.updateTime),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
+                          Text(
+                            Utils.parseTime(item.updateTime),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    onTap: () {
-                      if (selectionMode) {
-                        controller.toggleSelection(item);
-                        return;
-                      }
-                      final onRoomSelected = controller.onRoomSelected;
-                      if (onRoomSelected != null) {
-                        Get.back();
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          onRoomSelected(site, item.roomId);
-                        });
-                        return;
-                      }
-                      AppNavigator.toLiveRoomDetail(
-                        site: site,
-                        roomId: item.roomId,
-                      );
-                    },
-                    onLongPress: () {
-                      if (!selectionMode) {
-                        controller.enterSelection(item.id);
-                      }
-                    },
-                  ),
+                        ],
+                      ),
+                      onTap: () {
+                        if (selectionMode) {
+                          controller.toggleSelection(item);
+                          return;
+                        }
+                        final onRoomSelected = controller.onRoomSelected;
+                        if (onRoomSelected != null) {
+                          Get.back();
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            onRoomSelected(site, item.roomId);
+                          });
+                          return;
+                        }
+                        AppNavigator.toLiveRoomDetail(
+                          site: site,
+                          roomId: item.roomId,
+                        );
+                      },
+                      onLongPress: () {
+                        if (!selectionMode) {
+                          controller.enterSelection(item.id);
+                        }
+                      },
+                    );
+                  }),
                 );
               },
             ),

@@ -903,10 +903,26 @@ class FollowUserController extends BasePageController<FollowUser> {
     Log.i('删除tag${tag.tag}');
   }
 
-  void addTag(String tag) async {
-    FollowService.instance
-        .addFollowUserTag(tag)
-        .then((value) => updateTagList());
+  Future<bool> addTag(String tag) async {
+    final success = await FollowService.instance.addFollowUserTag(tag);
+    if (success) {
+      updateTagList();
+    }
+    return success;
+  }
+
+  /// 创建标签并返回最新实体，供批量标签弹窗在不关闭弹窗的情况下追加选项。
+  Future<FollowUserTag?> createTag(String tagName) async {
+    final name = tagName.trim();
+    if (!await addTag(name)) {
+      return null;
+    }
+    for (final tag in FollowService.instance.followTagList) {
+      if (tag.tag == name) {
+        return tag;
+      }
+    }
+    return null;
   }
 
   void updateTag(FollowUserTag followUserTag) {

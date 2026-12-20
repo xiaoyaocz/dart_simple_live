@@ -294,50 +294,53 @@ class FollowUserPage extends GetView<FollowUserController> {
                               final isCurrent =
                                   "${item.siteId}_${item.roomId}" ==
                                       CurrentRoomService.instance.currentKey;
-                              final batchMode = controller.batchMode.value;
-                              final batchSelected = controller.selectedFollowIds
-                                  .contains(item.id);
-                              return FollowUserItem(
-                                item: item,
-                                style: layout.itemStyle,
-                                showLiveCover: AppSettingsController
-                                    .instance.followShowLiveCover.value,
-                                multiSelectMode: batchMode ||
-                                    controller.multiSelectMode.value,
-                                selectedForMultiRoom: batchMode
-                                    ? batchSelected
-                                    : controller.isSelectedForMultiRoom(item),
-                                onSpecialTap: batchMode
-                                    ? null
-                                    : () {
-                                        controller.toggleSpecialFollow(item);
-                                      },
-                                onRemove: batchMode
-                                    ? null
-                                    : () {
-                                        controller.removeItem(item);
-                                      },
-                                onTap: () {
-                                  if (batchMode) {
-                                    controller.toggleBatchSelection(item);
-                                    return;
-                                  }
-                                  if (PlatformUtils.supportsInlineMultiRoom &&
-                                      controller.multiSelectMode.value) {
-                                    controller.toggleMultiRoomItem(item);
-                                    return;
-                                  }
-                                  controller.openFollowRoom(item);
-                                },
-                                onLongPress: () {
-                                  if (batchMode) {
-                                    controller.toggleBatchSelection(item);
-                                    return;
-                                  }
-                                  setFollowTagDialog(item);
-                                },
-                                playing: isCurrent,
-                              );
+                              return Obx(() {
+                                final currentBatchMode =
+                                    controller.batchMode.value;
+                                final selected = currentBatchMode
+                                    ? controller.selectedFollowIds
+                                        .contains(item.id)
+                                    : controller.isSelectedForMultiRoom(item);
+                                return FollowUserItem(
+                                  item: item,
+                                  style: layout.itemStyle,
+                                  showLiveCover: AppSettingsController
+                                      .instance.followShowLiveCover.value,
+                                  multiSelectMode: currentBatchMode ||
+                                      controller.multiSelectMode.value,
+                                  selectedForMultiRoom: selected,
+                                  onSpecialTap: currentBatchMode
+                                      ? null
+                                      : () {
+                                          controller.toggleSpecialFollow(item);
+                                        },
+                                  onRemove: currentBatchMode
+                                      ? null
+                                      : () {
+                                          controller.removeItem(item);
+                                        },
+                                  onTap: () {
+                                    if (currentBatchMode) {
+                                      controller.toggleBatchSelection(item);
+                                      return;
+                                    }
+                                    if (PlatformUtils.supportsInlineMultiRoom &&
+                                        controller.multiSelectMode.value) {
+                                      controller.toggleMultiRoomItem(item);
+                                      return;
+                                    }
+                                    controller.openFollowRoom(item);
+                                  },
+                                  onLongPress: () {
+                                    if (currentBatchMode) {
+                                      controller.toggleBatchSelection(item);
+                                      return;
+                                    }
+                                    setFollowTagDialog(item);
+                                  },
+                                  playing: isCurrent,
+                                );
+                              });
                             },
                           ),
                         );
@@ -785,11 +788,8 @@ class FollowUserPage extends GetView<FollowUserController> {
     if (selectedIds.isEmpty) {
       return;
     }
+
     final tags = controller.userTagList.toList();
-    if (tags.isEmpty) {
-      SmartDialog.showToast("还没有标签，请先在标签管理中创建");
-      return;
-    }
 
     bool? initialState(FollowUserTag tag) {
       final count = tag.userId.where(selectedIds.contains).length;
@@ -805,6 +805,30 @@ class FollowUserPage extends GetView<FollowUserController> {
     final initial = {for (final tag in tags) tag.id: initialState(tag)};
     final current = {...initial};
 
+    Future<void> createTag(StateSetter setState) async {
+      final name = await Utils.showEditTextDialog(
+        "",
+        title: "新建标签",
+        hintText: "最多8个字符",
+        confirm: "创建并选中",
+        validate: (value) =>
+            value.trim().isNotEmpty && value.trim().length <= 8,
+      );
+      if (name == null) {
+        return;
+      }
+      final tag = await controller.createTag(name);
+      if (tag == null) {
+        return;
+      }
+      setState(() {
+        if (!tags.any((item) => item.id == tag.id)) {
+          tags.add(tag);
+        }
+        current[tag.id] = true;
+      });
+    }
+
     Get.dialog(
       StatefulBuilder(
         builder: (dialogContext, setState) {
@@ -812,8 +836,10 @@ class FollowUserPage extends GetView<FollowUserController> {
             title: Text("设置 ${selectedIds.length} 个关注的标签"),
             content: SizedBox(
               width: 380,
-              height: 420,
-              child: ListView(
+              height: 460,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Padding(
                     padding: AppStyle.edgeInsetsB8,
@@ -822,26 +848,41 @@ class FollowUserPage extends GetView<FollowUserController> {
                       style: Theme.of(dialogContext).textTheme.bodySmall,
                     ),
                   ),
-                  for (final tag in tags)
-                    CheckboxListTile(
-                      tristate: true,
-                      value: current[tag.id],
-                      title: Text(tag.tag),
-                      subtitle: Text("${tag.userId.length} 个成员"),
-                      onChanged: (value) {
-                        setState(() => current[tag.id] = value);
-                      },
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => createTag(setState),
+                      icon: const Icon(Icons.add),
+                      label: const Text("新建标签"),
                     ),
+                  ),
+                  Expanded(
+                    child: tags.isEmpty
+                        ? const Center(
+                            child: Text("还没有标签，可先新建一个"),
+                          )
+                        : ListView(
+                            children: [
+                              for (final tag in tags)
+                                CheckboxListTile(
+                                  tristate: true,
+                                  value: current[tag.id],
+                                  title: Text(tag.tag),
+                                  subtitle: Text("${tag.userId.length} 个成员"),
+                                  onChanged: (value) {
+                                    setState(() => current[tag.id] = value);
+                                  },
+                                ),
+                            ],
+                          ),
+                  ),
                 ],
               ),
             ),
             actions: [
               TextButton(
                 onPressed: () async {
-                  final removeIds = tags
-                      .where((tag) => tag.userId.isNotEmpty)
-                      .map((tag) => tag.id)
-                      .toSet();
+                  final removeIds = tags.map((tag) => tag.id).toSet();
                   Get.back();
                   await controller.batchUpdateTags(
                     addTagIds: const {},
@@ -859,7 +900,7 @@ class FollowUserPage extends GetView<FollowUserController> {
                   final addIds = <String>{};
                   final removeIds = <String>{};
                   for (final tag in tags) {
-                    final before = initial[tag.id];
+                    final before = initial[tag.id] ?? false;
                     final after = current[tag.id];
                     if (after == true && before != true) {
                       addIds.add(tag.id);

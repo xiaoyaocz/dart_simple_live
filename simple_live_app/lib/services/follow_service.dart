@@ -299,7 +299,10 @@ class FollowService extends GetxService {
     final tagsByName = <String, FollowUserTag>{
       for (final tag in tags) tag.tag: tag,
     };
-    final changedTags = <FollowUserTag>[];
+    final memberIdsByTag = <String, Set<String>>{
+      for (final tag in tags) tag.id: tag.userId.toSet(),
+    };
+    final changedTags = <String, FollowUserTag>{};
 
     for (final follow in follows) {
       final legacyName = follow.tag.trim();
@@ -316,16 +319,16 @@ class FollowService extends GetxService {
         }
         tags.add(tag);
         tagsByName[legacyName] = tag;
+        memberIdsByTag[tag.id] = tag.userId.toSet();
       }
-      if (!tag.userId.contains(follow.id)) {
+      final members = memberIdsByTag[tag.id]!;
+      if (members.add(follow.id)) {
         tag.userId.add(follow.id);
-        if (!changedTags.contains(tag)) {
-          changedTags.add(tag);
-        }
+        changedTags[tag.id] = tag;
       }
     }
 
-    await DBService.instance.updateFollowTags(changedTags);
+    await DBService.instance.updateFollowTags(changedTags.values);
     followTagList.assignAll(DBService.instance.getFollowTagList());
   }
 
@@ -341,9 +344,13 @@ class FollowService extends GetxService {
   }
 
   void _syncLoadedFollows(List<FollowUser> follows) {
+    final indexById = <String, int>{};
+    for (var i = 0; i < followList.length; i++) {
+      indexById[followList[i].id] = i;
+    }
     for (final follow in follows) {
-      final index = followList.indexWhere((item) => item.id == follow.id);
-      if (index >= 0) {
+      final index = indexById[follow.id];
+      if (index != null) {
         followList[index] = follow;
       }
     }
@@ -362,22 +369,21 @@ class FollowService extends GetxService {
   // 根据标签筛选数据
   void filterDataByTag(FollowUserTag tag) {
     curTagFollowList.clear();
-    // 用一个新的列表来存储需要删除的 userId
-    List<String> toRemove = [];
+    final followById = <String, FollowUser>{
+      for (final follow in followList) follow.id: follow,
+    };
+    final toRemove = <String>[];
     for (var id in tag.userId) {
-      if (followList.any((x) => x.id == id)) {
-        // 找到对应的 followUser 添加到 curTagFollowList
-        curTagFollowList.add(followList.firstWhere((x) => x.id == id));
+      final follow = followById[id];
+      if (follow != null) {
+        curTagFollowList.add(follow);
       } else {
-        // 标记要删除的 id
         toRemove.add(id);
       }
     }
     // 双向确认用户取消关注后标签内是否还有该用户
-    // 在遍历结束后统一移除不在 followList 中的 id
-    tag.userId.removeWhere((id) => toRemove.contains(id));
-    // 更新数据库
     if (toRemove.isNotEmpty) {
+      tag.userId.removeWhere(toRemove.toSet().contains);
       DBService.instance.updateFollowTag(tag);
     }
     curTagFollowList.assignAll(sortFollowUsers(curTagFollowList));

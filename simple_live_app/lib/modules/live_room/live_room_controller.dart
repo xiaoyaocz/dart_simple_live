@@ -3941,19 +3941,15 @@ class LiveRoomController extends PlayerController
   }
 
   List<FollowUser> _followUsersByFilterMode(int filterMode) {
+    // FollowService 在 filterData 中已维护好排序后的三个列表，
+    // 这里不要每次 Obx 重建都重新全量排序。
     switch (filterMode) {
       case 1:
-        return FollowService.instance.sortFollowUsers(
-          FollowService.instance.liveList,
-        );
+        return FollowService.instance.liveList.toList();
       case 2:
-        return FollowService.instance.sortFollowUsers(
-          FollowService.instance.notLiveList,
-        );
+        return FollowService.instance.notLiveList.toList();
       default:
-        return FollowService.instance.sortFollowUsers(
-          FollowService.instance.followList,
-        );
+        return FollowService.instance.followList.toList();
     }
   }
 

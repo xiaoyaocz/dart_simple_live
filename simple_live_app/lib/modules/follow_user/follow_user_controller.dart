@@ -853,8 +853,9 @@ class FollowUserController extends BasePageController<FollowUser> {
     }
     var moved = 0;
     final affectedIds = source.userId.toSet();
+    final tarMemberIds = tar.userId.toSet();
     for (final id in source.userId) {
-      if (!tar.userId.contains(id)) {
+      if (tarMemberIds.add(id)) {
         tar.userId.add(id);
         moved += 1;
       }

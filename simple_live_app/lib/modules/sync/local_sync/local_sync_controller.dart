@@ -133,7 +133,9 @@ class LocalSyncController extends BaseController {
         .join(";");
     Utils.showBottomSheet(
       title: "本机信息",
+      scrollable: true,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Visibility(
             visible:

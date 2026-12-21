@@ -67,6 +67,7 @@ class AccountController extends GetxController {
     final hasCookie = BiliBiliAccountService.instance.cookie.isNotEmpty;
     Utils.showBottomSheet(
       title: "登录哔哩哔哩",
+      scrollable: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -201,6 +202,7 @@ class AccountController extends GetxController {
     final hasCookie = DouyuAccountService.instance.hasCookie.value;
     Utils.showBottomSheet(
       title: "斗鱼账号",
+      scrollable: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -380,6 +382,7 @@ class AccountController extends GetxController {
     final hasCookie = DouyinAccountService.instance.hasCookie.value;
     Utils.showBottomSheet(
       title: "抖音账号",
+      scrollable: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -487,6 +490,7 @@ class AccountController extends GetxController {
     final hasCookie = KuaishouAccountService.instance.hasCookie.value;
     Utils.showBottomSheet(
       title: "快手账号",
+      scrollable: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -596,6 +600,7 @@ class AccountController extends GetxController {
     final hasCookie = HuyaAccountService.instance.hasCookie.value;
     Utils.showBottomSheet(
       title: "虎牙账号",
+      scrollable: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

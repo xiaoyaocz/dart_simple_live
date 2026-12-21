@@ -914,7 +914,9 @@ class RemoteSyncRoomController extends BaseController {
     }
     Utils.showBottomSheet(
       title: "房间信息",
+      scrollable: true,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           QrImageView(
             data: currentRoomId.value,

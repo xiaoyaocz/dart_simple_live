@@ -195,6 +195,8 @@ class Utils {
     required String title,
     required Widget child,
     double maxWidth = 600,
+    // 仅用于非滚动内容（如 Column）；ListView / Expanded 布局需直接拿有界高度
+    bool scrollable = false,
   }) async {
     var result = await showModalBottomSheet(
       context: Get.context!,
@@ -225,7 +227,7 @@ class Utils {
                 ),
               ),
               Expanded(
-                child: SingleChildScrollView(child: child),
+                child: scrollable ? SingleChildScrollView(child: child) : child,
               ),
             ],
           ),

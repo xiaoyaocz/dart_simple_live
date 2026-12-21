@@ -1358,29 +1358,45 @@ class FollowUserPage extends GetView<FollowUserController> {
       SmartDialog.showToast("还没有关注的直播间");
       return;
     }
+    final memberIds = tag.userId.toSet();
+    final tagNamesByFollowId = <String, List<String>>{};
+    for (final userTag in controller.userTagList) {
+      for (final id in userTag.userId) {
+        tagNamesByFollowId.putIfAbsent(id, () => []).add(userTag.tag);
+      }
+    }
     final selected = <String>{};
     var keyword = "";
+    var visibleFollows = follows;
+    var selectableIds = <String>{
+      for (final item in follows)
+        if (!memberIds.contains(item.id)) item.id,
+    };
+
+    void applyKeyword(String value) {
+      keyword = value.trim().toLowerCase();
+      if (keyword.isEmpty) {
+        visibleFollows = follows;
+      } else {
+        visibleFollows = follows
+            .where(
+              (item) =>
+                  item.userName.toLowerCase().contains(keyword) ||
+                  item.roomId.toLowerCase().contains(keyword),
+            )
+            .toList();
+      }
+      selectableIds = {
+        for (final item in visibleFollows)
+          if (!memberIds.contains(item.id)) item.id,
+      };
+    }
+
+    applyKeyword("");
 
     Get.dialog(
       StatefulBuilder(
         builder: (context, setState) {
-          final normalizedKeyword = keyword.trim().toLowerCase();
-          final visibleFollows = normalizedKeyword.isEmpty
-              ? follows
-              : follows
-                  .where(
-                    (item) =>
-                        item.userName
-                            .toLowerCase()
-                            .contains(normalizedKeyword) ||
-                        item.roomId.toLowerCase().contains(normalizedKeyword),
-                  )
-                  .toList();
-          final selectableIds = visibleFollows
-              .where((item) => !tag.userId.contains(item.id))
-              .map((item) => item.id)
-              .toSet();
-
           return AlertDialog(
             contentPadding: const EdgeInsets.all(16.0),
             shape: RoundedRectangleBorder(
@@ -1399,7 +1415,9 @@ class FollowUserPage extends GetView<FollowUserController> {
                       prefixIcon: Icon(Icons.search),
                       border: OutlineInputBorder(),
                     ),
-                    onChanged: (value) => setState(() => keyword = value),
+                    onChanged: (value) {
+                      setState(() => applyKeyword(value));
+                    },
                   ),
                   AppStyle.vGap8,
                   Row(
@@ -1437,11 +1455,9 @@ class FollowUserPage extends GetView<FollowUserController> {
                       itemCount: visibleFollows.length,
                       itemBuilder: (context, index) {
                         final item = visibleFollows[index];
-                        final alreadyInTag = tag.userId.contains(item.id);
-                        final tagNames = controller
-                            .tagsOfFollow(item.id)
-                            .map((e) => e.tag)
-                            .join("、");
+                        final alreadyInTag = memberIds.contains(item.id);
+                        final tagNames =
+                            (tagNamesByFollowId[item.id] ?? const []).join("、");
                         return CheckboxListTile(
                           dense: true,
                           value: selected.contains(item.id) || alreadyInTag,

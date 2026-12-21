@@ -740,8 +740,9 @@ class _FollowUserPageState extends State<FollowUserPage> {
 
   /// 批量把已有关注加入标签：多选关注后一次性加入
   Future<void> _showFollowPickerForTag(FollowUserTag tag) async {
+    final memberIds = tag.userId.toSet();
     final candidates = FollowUserService.instance.allList
-        .where((item) => !tag.userId.contains(item.id))
+        .where((item) => !memberIds.contains(item.id))
         .toList();
     if (candidates.isEmpty) {
       SmartDialog.showToast("该标签已包含全部关注");
@@ -749,91 +750,141 @@ class _FollowUserPageState extends State<FollowUserPage> {
     }
     final selected = <String>{};
     var keyword = "";
+    var visibleCandidates = candidates;
     await Utils.showSystemRightDialog(
       width: 760.w,
       child: StatefulBuilder(
         builder: (context, setState) {
-          final visibleCandidates = keyword.isEmpty
-              ? candidates
-              : candidates
-                  .where(
-                    (item) => item.userName
-                        .toLowerCase()
-                        .contains(keyword.toLowerCase()),
-                  )
-                  .toList();
-          return ListView(
-            padding: AppStyle.edgeInsetsA24,
-            children: [
-              Text("添加关注到「${tag.tag}」", style: AppStyle.titleStyleWhite),
-              AppStyle.vGap16,
-              Text(
-                "点按选择或取消，可多选（已在该标签内的不会显示）",
-                style: AppStyle.subTextStyleWhite,
-              ),
-              AppStyle.vGap16,
-              Wrap(
-                spacing: 12.w,
-                runSpacing: 12.w,
-                children: [
-                  HighlightButton(
-                    focusNode: AppFocusNode(),
-                    iconData: Icons.search,
-                    text: keyword.isEmpty ? "搜索" : "搜索：$keyword",
-                    onTap: () async {
-                      final result = await Utils.showEditTextDialog(
-                        keyword,
-                        title: "搜索主播",
-                        hintText: "按主播名过滤当前候选",
-                        confirm: "搜索",
-                        validate: (_) => true,
-                      );
-                      if (result != null) {
-                        setState(() => keyword = result.trim());
-                      }
-                    },
-                  ),
-                  HighlightButton(
-                    focusNode: AppFocusNode(),
-                    iconData: Icons.select_all,
-                    text: "全选结果",
-                    onTap: () => setState(() {
-                      for (final item in visibleCandidates) {
+          final header = <Widget>[
+            Text("添加关注到「${tag.tag}」", style: AppStyle.titleStyleWhite),
+            AppStyle.vGap16,
+            Text(
+              "点按选择或取消，可多选（已在该标签内的不会显示）",
+              style: AppStyle.subTextStyleWhite,
+            ),
+            AppStyle.vGap16,
+            Wrap(
+              spacing: 12.w,
+              runSpacing: 12.w,
+              children: [
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.search,
+                  text: keyword.isEmpty ? "搜索" : "搜索：$keyword",
+                  onTap: () async {
+                    final result = await Utils.showEditTextDialog(
+                      keyword,
+                      title: "搜索主播",
+                      hintText: "按主播名过滤当前候选",
+                      confirm: "搜索",
+                      validate: (_) => true,
+                    );
+                    if (result != null) {
+                      final trimmed = result.trim();
+                      final lowered = trimmed.toLowerCase();
+                      final nextVisible = lowered.isEmpty
+                          ? candidates
+                          : candidates
+                              .where(
+                                (item) => item.userName
+                                    .toLowerCase()
+                                    .contains(lowered),
+                              )
+                              .toList();
+                      setState(() {
+                        keyword = trimmed;
+                        visibleCandidates = nextVisible;
+                      });
+                    }
+                  },
+                ),
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.select_all,
+                  text: "全选结果",
+                  onTap: () => setState(() {
+                    for (final item in visibleCandidates) {
+                      selected.add(item.id);
+                    }
+                  }),
+                ),
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.swap_horiz,
+                  text: "反选结果",
+                  onTap: () => setState(() {
+                    for (final item in visibleCandidates) {
+                      if (!selected.remove(item.id)) {
                         selected.add(item.id);
                       }
-                    }),
-                  ),
-                  HighlightButton(
-                    focusNode: AppFocusNode(),
-                    iconData: Icons.swap_horiz,
-                    text: "反选结果",
-                    onTap: () => setState(() {
-                      for (final item in visibleCandidates) {
-                        if (!selected.remove(item.id)) {
-                          selected.add(item.id);
-                        }
-                      }
-                    }),
-                  ),
-                  HighlightButton(
-                    focusNode: AppFocusNode(),
-                    iconData: Icons.clear,
-                    text: "清空已选",
-                    onTap: () => setState(selected.clear),
-                  ),
-                ],
-              ),
-              AppStyle.vGap16,
-              if (visibleCandidates.isEmpty)
-                Padding(
-                  padding: EdgeInsets.symmetric(vertical: 24.w),
-                  child: Text(
-                    keyword.isEmpty ? "没有可添加的关注" : "没有匹配的主播",
-                    style: AppStyle.subTextStyleWhite,
-                  ),
+                    }
+                  }),
                 ),
-              ...visibleCandidates.map(
-                (item) => Padding(
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.clear,
+                  text: "清空已选",
+                  onTap: () => setState(selected.clear),
+                ),
+              ],
+            ),
+            AppStyle.vGap16,
+            if (visibleCandidates.isEmpty)
+              Padding(
+                padding: EdgeInsets.symmetric(vertical: 24.w),
+                child: Text(
+                  keyword.isEmpty ? "没有可添加的关注" : "没有匹配的主播",
+                  style: AppStyle.subTextStyleWhite,
+                ),
+              ),
+          ];
+          final footer = <Widget>[
+            AppStyle.vGap24,
+            Row(
+              children: [
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.check,
+                  text: "加入(${selected.length})",
+                  onTap: selected.isEmpty
+                      ? null
+                      : () async {
+                          final added =
+                              await FollowUserService.instance.moveFollowsToTag(
+                            selected.toList(),
+                            tag,
+                          );
+                          SmartDialog.showToast(
+                            "已添加 $added 个关注到「${tag.tag}」",
+                          );
+                          Get.back();
+                          Get.back();
+                          _showTagDialog();
+                        },
+                ),
+                AppStyle.hGap12,
+                HighlightButton(
+                  focusNode: AppFocusNode(),
+                  iconData: Icons.close,
+                  text: "取消",
+                  onTap: () => Get.back(),
+                ),
+              ],
+            ),
+          ];
+          final itemCount =
+              header.length + visibleCandidates.length + footer.length;
+          return ListView.builder(
+            padding: AppStyle.edgeInsetsA24,
+            itemCount: itemCount,
+            itemBuilder: (context, index) {
+              if (index < header.length) {
+                return header[index];
+              }
+              final itemIndex = index - header.length;
+              if (itemIndex < visibleCandidates.length) {
+                final item = visibleCandidates[itemIndex];
+                return Padding(
                   padding: EdgeInsets.only(bottom: 12.w),
                   child: HighlightButton(
                     focusNode: AppFocusNode(),
@@ -850,41 +901,10 @@ class _FollowUserPageState extends State<FollowUserPage> {
                       });
                     },
                   ),
-                ),
-              ),
-              AppStyle.vGap24,
-              Row(
-                children: [
-                  HighlightButton(
-                    focusNode: AppFocusNode(),
-                    iconData: Icons.check,
-                    text: "加入(${selected.length})",
-                    onTap: selected.isEmpty
-                        ? null
-                        : () async {
-                            final added = await FollowUserService.instance
-                                .moveFollowsToTag(
-                              selected.toList(),
-                              tag,
-                            );
-                            SmartDialog.showToast(
-                              "已添加 $added 个关注到「${tag.tag}」",
-                            );
-                            Get.back();
-                            Get.back();
-                            _showTagDialog();
-                          },
-                  ),
-                  AppStyle.hGap12,
-                  HighlightButton(
-                    focusNode: AppFocusNode(),
-                    iconData: Icons.close,
-                    text: "取消",
-                    onTap: () => Get.back(),
-                  ),
-                ],
-              ),
-            ],
+                );
+              }
+              return footer[itemIndex - visibleCandidates.length];
+            },
           );
         },
       ),

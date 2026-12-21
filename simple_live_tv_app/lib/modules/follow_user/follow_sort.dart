@@ -49,6 +49,20 @@ FollowSortType followSortTypeFromStorage(String? value) {
   );
 }
 
+class _FollowSortEntry {
+  final FollowUser item;
+  final String userNameKey;
+  final String siteNameKey;
+  final DateTime? lastWatchedAt;
+
+  const _FollowSortEntry(
+    this.item, {
+    this.userNameKey = "",
+    this.siteNameKey = "",
+    this.lastWatchedAt,
+  });
+}
+
 List<FollowUser> sortFollowUsers(
   Iterable<FollowUser> source, {
   required FollowSortType type,
@@ -57,19 +71,84 @@ List<FollowUser> sortFollowUsers(
   DateTime? Function(String followId)? lastWatchedAt,
 }) {
   final items = source.toList();
-  items.sort(
-    (a, b) => compareFollowUsers(
-      a,
-      b,
-      type: type,
-      descending: descending,
-      siteName: siteName,
-      lastWatchedAt: lastWatchedAt,
-    ),
+  if (items.length < 2 || type == FollowSortType.smart) {
+    items.sort(_compareSmart);
+    return items;
+  }
+
+  // 排序键只计算一次，避免在比较器中重复做拼音转换。
+  final entries = items.map((item) {
+    final needUserKey =
+        type == FollowSortType.userName || type == FollowSortType.site;
+    final needSiteKey = type == FollowSortType.site;
+    return _FollowSortEntry(
+      item,
+      userNameKey: needUserKey ? textSortKey(item.userName) : "",
+      siteNameKey: needSiteKey
+          ? textSortKey(siteName?.call(item.siteId) ?? item.siteId)
+          : "",
+      lastWatchedAt: type == FollowSortType.lastWatched
+          ? lastWatchedAt?.call(item.id)
+          : null,
+    );
+  }).toList();
+
+  entries.sort(
+    (a, b) => _compareEntry(a, b, type: type, descending: descending),
   );
-  return items;
+  return entries.map((entry) => entry.item).toList();
 }
 
+int _compareEntry(
+  _FollowSortEntry a,
+  _FollowSortEntry b, {
+  required FollowSortType type,
+  required bool descending,
+}) {
+  var result = 0;
+  switch (type) {
+    case FollowSortType.addTime:
+      result = a.item.addTime.compareTo(b.item.addTime);
+      break;
+    case FollowSortType.userName:
+      result = a.userNameKey.compareTo(b.userNameKey);
+      break;
+    case FollowSortType.site:
+      result = a.siteNameKey.compareTo(b.siteNameKey);
+      if (result == 0) {
+        result = a.userNameKey.compareTo(b.userNameKey);
+      }
+      break;
+    case FollowSortType.liveStatus:
+      result = _liveBucket(a.item).compareTo(_liveBucket(b.item));
+      if (result == 0) {
+        result = _compareSmart(a.item, b.item);
+      }
+      break;
+    case FollowSortType.lastWatched:
+      result = _compareLastWatchedEntry(
+        a.lastWatchedAt,
+        b.lastWatchedAt,
+        descending: descending,
+      );
+      break;
+    case FollowSortType.smart:
+      break;
+  }
+
+  if (type != FollowSortType.lastWatched && descending) {
+    result = -result;
+  }
+  if (result == 0 && type != FollowSortType.addTime) {
+    result = b.item.addTime.compareTo(a.item.addTime);
+  }
+  if (result == 0) {
+    result = a.item.id.compareTo(b.item.id);
+  }
+  return result;
+}
+
+/// 单次比较入口，保留给旧调用方；批量排序请用 [sortFollowUsers]。
 int compareFollowUsers(
   FollowUser a,
   FollowUser b, {
@@ -166,6 +245,14 @@ int _compareLastWatched(
 }) {
   final aTime = lastWatchedAt?.call(a.id);
   final bTime = lastWatchedAt?.call(b.id);
+  return _compareLastWatchedEntry(aTime, bTime, descending: descending);
+}
+
+int _compareLastWatchedEntry(
+  DateTime? aTime,
+  DateTime? bTime, {
+  required bool descending,
+}) {
   if (aTime == null || bTime == null) {
     if (aTime == null && bTime == null) {
       return 0;

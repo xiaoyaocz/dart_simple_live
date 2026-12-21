@@ -115,4 +115,40 @@ void main() {
       FollowSortType.smart,
     );
   });
+
+  test("一万条关注按主播名称排序耗时可控", () {
+    final base = DateTime(2026, 12, 20);
+    final items = List.generate(
+      10000,
+      (i) => buildFollow(
+        "u$i",
+        userName: "测试主播${i % 1000}号$i",
+        addTime: base.add(Duration(seconds: i)),
+        liveStatus: i % 3,
+      ),
+    );
+
+    final watch = Stopwatch()..start();
+    final result = sortFollowUsers(
+      items,
+      type: FollowSortType.userName,
+      descending: false,
+    );
+    watch.stop();
+
+    expect(result.length, 10000);
+    expect(result.map((e) => e.id).toSet().length, 10000);
+
+    final secondWatch = Stopwatch()..start();
+    final secondResult = sortFollowUsers(
+      items,
+      type: FollowSortType.site,
+      descending: false,
+      siteName: (_) => "哔哩哔哩",
+    );
+    secondWatch.stop();
+    expect(secondResult.length, 10000);
+    expect(watch.elapsedMilliseconds, lessThan(5000));
+    expect(secondWatch.elapsedMilliseconds, lessThan(2000));
+  });
 }

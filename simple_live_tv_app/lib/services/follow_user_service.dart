@@ -452,25 +452,21 @@ class FollowUserService extends BasePageController<FollowUser> {
     return tag?.userId.toSet() ?? <String>{};
   }
 
-  int _compareForDisplay(FollowUser a, FollowUser b) {
-    return follow_sort.compareFollowUsers(
-      a,
-      b,
-      type: sortType.value,
-      descending: sortDescending.value,
-      siteName: (siteId) => Sites.allSites[siteId]?.name ?? siteId,
-      lastWatchedAt: (id) => _lastWatchedMap[id],
-    );
-  }
-
   List<FollowUser> _buildDisplaySource() {
-    return buildFollowDisplayList(
+    final filtered = buildFollowDisplayList(
       allList,
       tagName: selectedTagName.value,
       tagMemberIds: _selectedTagMemberIds(),
       onlyLive: AppSettingsController.instance.followOnlyLive.value,
       keyword: searchKeyword.value,
-      comparator: _compareForDisplay,
+      sort: false,
+    );
+    return follow_sort.sortFollowUsers(
+      filtered,
+      type: sortType.value,
+      descending: sortDescending.value,
+      siteName: (siteId) => Sites.allSites[siteId]?.name ?? siteId,
+      lastWatchedAt: (id) => _lastWatchedMap[id],
     );
   }
 
@@ -2151,6 +2147,7 @@ List<FollowUser> buildFollowDisplayList(
   Set<String>? tagMemberIds,
   required bool onlyLive,
   required String keyword,
+  bool sort = true,
   int Function(FollowUser, FollowUser)? comparator,
 }) {
   Iterable<FollowUser> items = all;
@@ -2170,7 +2167,9 @@ List<FollowUser> buildFollowDisplayList(
     );
   }
   final result = distinctFollowUsers(items);
-  result.sort(comparator ?? compareFollowUsersValue);
+  if (sort) {
+    result.sort(comparator ?? compareFollowUsersValue);
+  }
   return result;
 }
 

@@ -166,7 +166,9 @@ class FollowUserController extends BasePageController<FollowUser> {
 
   @override
   Future<List<FollowUser>> getData(int page, int pageSize) async {
-    final items = _buildFilteredList();
+    final items = _filteredItemsCache.isNotEmpty
+        ? _filteredItemsCache
+        : _buildFilteredList();
     final start = (page - 1) * pageSize;
     if (start >= items.length) {
       return Future.value([]);
@@ -403,32 +405,23 @@ class FollowUserController extends BasePageController<FollowUser> {
         break;
       }
     }
-    final source = _buildSelectedTagList();
+    final source = _buildRawSelectedTagList();
     if (selected == null || selected.id == "all") {
       selectedGroupId.value = "all";
-      return FollowService.instance.sortFollowUsers(
-        _distinctFollowUsers(source),
-      );
+      return source;
     }
     final liveStatus = selected.liveStatus;
     if (liveStatus != null) {
       final expectedStatus = liveStatus == 1 ? {0, 1} : {liveStatus};
-      return FollowService.instance.sortFollowUsers(
-        _distinctFollowUsers(
-          source
-              .where((item) => expectedStatus.contains(item.liveStatus.value)),
-        ),
-      );
+      return source
+          .where((item) => expectedStatus.contains(item.liveStatus.value))
+          .toList();
     }
     final siteId = selected.siteId;
     if (siteId != null) {
-      return FollowService.instance.sortFollowUsers(
-        _distinctFollowUsers(source.where((item) => item.siteId == siteId)),
-      );
+      return source.where((item) => item.siteId == siteId).toList();
     }
-    return FollowService.instance.sortFollowUsers(
-      _distinctFollowUsers(source),
-    );
+    return source;
   }
 
   List<FollowUser> _buildFilteredList() {
@@ -442,13 +435,15 @@ class FollowUserController extends BasePageController<FollowUser> {
         (item) => item.userName.toLowerCase().contains(keyword),
       );
     }
-    final lastWatchedAt = _buildLastWatchedMap();
+    final type = sortType.value;
+    final lastWatchedAt =
+        type == FollowSortType.lastWatched ? _buildLastWatchedMap() : null;
     return sortFollowUsers(
       _distinctFollowUsers(items),
-      type: sortType.value,
+      type: type,
       descending: sortDescending.value,
       siteName: (siteId) => Sites.allSites[siteId]?.name ?? siteId,
-      lastWatchedAt: (id) => lastWatchedAt[id],
+      lastWatchedAt: lastWatchedAt == null ? null : (id) => lastWatchedAt[id],
     );
   }
 
@@ -463,20 +458,20 @@ class FollowUserController extends BasePageController<FollowUser> {
     return result;
   }
 
-  List<FollowUser> _buildSelectedTagList() {
+  List<FollowUser> _buildRawSelectedTagList() {
     final source = FollowService.instance.followList;
     final selectedTag = selectedTagOption;
     if (selectedTag.id == allTagId) {
-      return FollowService.instance.sortFollowUsers(
-        _distinctFollowUsers(source),
-      );
+      return _distinctFollowUsers(source);
     }
     final memberIds = selectedTag.userId.toSet();
-    return FollowService.instance.sortFollowUsers(
-      _distinctFollowUsers(
-        source.where((item) => memberIds.contains(item.id)),
-      ),
+    return _distinctFollowUsers(
+      source.where((item) => memberIds.contains(item.id)),
     );
+  }
+
+  List<FollowUser> _buildSelectedTagList() {
+    return FollowService.instance.sortFollowUsers(_buildRawSelectedTagList());
   }
 
   void setSelectedTag(FollowUserTag tag) {

@@ -27,6 +27,18 @@ HistorySortType historySortTypeFromStorage(String? value) {
   );
 }
 
+class _HistorySortEntry {
+  final History item;
+  final String userNameKey;
+  final String siteNameKey;
+
+  const _HistorySortEntry(
+    this.item, {
+    this.userNameKey = "",
+    this.siteNameKey = "",
+  });
+}
+
 List<History> sortHistories(
   Iterable<History> source, {
   required HistorySortType type,
@@ -34,33 +46,45 @@ List<History> sortHistories(
   String Function(String siteId)? siteName,
 }) {
   final items = source.toList();
-  int compare(History a, History b) {
+  if (items.length < 2) {
+    return items;
+  }
+
+  // 排序键只计算一次，避免在比较器中重复做拼音转换。
+  final entries = items.map((item) {
+    return _HistorySortEntry(
+      item,
+      userNameKey:
+          type == HistorySortType.updateTime ? "" : textSortKey(item.userName),
+      siteNameKey: type == HistorySortType.site
+          ? textSortKey(siteName?.call(item.siteId) ?? item.siteId)
+          : "",
+    );
+  }).toList();
+
+  entries.sort((a, b) {
     var result = 0;
     switch (type) {
       case HistorySortType.updateTime:
-        result = a.updateTime.compareTo(b.updateTime);
+        result = a.item.updateTime.compareTo(b.item.updateTime);
         break;
       case HistorySortType.userName:
-        result = textSortKey(a.userName).compareTo(textSortKey(b.userName));
+        result = a.userNameKey.compareTo(b.userNameKey);
         break;
       case HistorySortType.site:
-        final aName = siteName?.call(a.siteId) ?? a.siteId;
-        final bName = siteName?.call(b.siteId) ?? b.siteId;
-        result = textSortKey(aName).compareTo(textSortKey(bName));
+        result = a.siteNameKey.compareTo(b.siteNameKey);
         if (result == 0) {
-          result = textSortKey(a.userName).compareTo(textSortKey(b.userName));
+          result = a.userNameKey.compareTo(b.userNameKey);
         }
         break;
     }
     if (result == 0) {
-      result = b.updateTime.compareTo(a.updateTime);
+      result = b.item.updateTime.compareTo(a.item.updateTime);
     }
     if (result == 0) {
-      result = a.id.compareTo(b.id);
+      result = a.item.id.compareTo(b.item.id);
     }
     return descending ? -result : result;
-  }
-
-  items.sort(compare);
-  return items;
+  });
+  return entries.map((entry) => entry.item).toList();
 }

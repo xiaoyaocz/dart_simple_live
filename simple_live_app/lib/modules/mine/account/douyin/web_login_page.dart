@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -65,8 +66,25 @@ class InAppDouyinWebLoginPage extends GetView<DouyinWebLoginController> {
               onWebViewCreated: controller.onWebViewCreated,
               onLoadStop: controller.onLoadStop,
               onProgressChanged: controller.onProgressChanged,
+              // 移动端 WebView 默认按触屏设备处理，抖音会隐藏扫码登录；
+              // 页面加载前注入桌面指纹，并以桌面宽度缩放展示
+              initialUserScripts: (Platform.isAndroid || Platform.isIOS)
+                  ? UnmodifiableListView([
+                      UserScript(
+                        source: DouyinWebLoginController
+                            .desktopBrowserProfileScript,
+                        injectionTime:
+                            UserScriptInjectionTime.AT_DOCUMENT_START,
+                      ),
+                    ])
+                  : null,
               initialSettings: InAppWebViewSettings(
                 userAgent: controller.userAgent,
+                useWideViewPort: Platform.isAndroid,
+                loadWithOverviewMode: Platform.isAndroid,
+                supportZoom: Platform.isAndroid,
+                builtInZoomControls: Platform.isAndroid,
+                displayZoomControls: false,
                 // Windows 端 flutter_inappwebview 对 useShouldOverrideUrlLoading
                 // （无回调时导航挂起）与 supportMultipleWindows/onCreateWindow
                 // （触发 window.open 会挂死）实现不完整，仅移动端开启

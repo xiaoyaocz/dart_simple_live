@@ -41,8 +41,9 @@ class FollowTagMembership {
     for (final tag in tags) {
       final before = tag.userId.toSet();
       if (targetTagIds.contains(tag.id)) {
+        final existing = tag.userId.toSet();
         for (final id in followIds) {
-          if (!tag.userId.contains(id)) {
+          if (existing.add(id)) {
             tag.userId.add(id);
           }
         }
@@ -60,14 +61,28 @@ class FollowTagMembership {
     required FollowUserTag tag,
     required Iterable<String> followIds,
   }) {
+    final existing = tag.userId.toSet();
     var changed = false;
     for (final id in followIds) {
-      if (!tag.userId.contains(id)) {
+      if (existing.add(id)) {
         tag.userId.add(id);
         changed = true;
       }
     }
     return changed;
+  }
+
+  /// 构建 followId 到主标签名的索引，按标签顺序取第一个命中。
+  static Map<String, String> primaryTagNameIndex(
+    Iterable<FollowUserTag> tags,
+  ) {
+    final result = <String, String>{};
+    for (final tag in tags) {
+      for (final id in tag.userId) {
+        result.putIfAbsent(id, () => tag.tag);
+      }
+    }
+    return result;
   }
 
   static bool removeFromTag({
@@ -91,9 +106,9 @@ class FollowTagMembership {
     Iterable<FollowUser> follows,
     Iterable<FollowUserTag> tags,
   ) {
-    final tagList = tags.toList();
+    final index = primaryTagNameIndex(tags);
     for (final follow in follows) {
-      syncPrimaryTagName(follow, tagList);
+      follow.tag = index[follow.id] ?? defaultTagName;
     }
   }
 

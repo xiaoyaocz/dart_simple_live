@@ -82,4 +82,34 @@ void main() {
     expect(a.userId, isEmpty);
     expect(follow.tag, "全部");
   });
+
+  test("一万条成员批量改标签与主标签索引耗时可控", () {
+    final followIds = <String>{
+      for (var i = 0; i < 10000; i++) "u$i",
+    };
+    final a = FollowUserTag(
+      id: "a",
+      tag: "游戏",
+      userId: List<String>.from(followIds),
+    );
+    final b = FollowUserTag(id: "b", tag: "颜值", userId: []);
+    final c = FollowUserTag(id: "c", tag: "剪辑", userId: []);
+
+    final watch = Stopwatch()..start();
+    final changed = FollowTagMembership.replaceTagIds(
+      tags: [a, b, c],
+      followIds: followIds,
+      targetTagIds: {"b", "c"},
+    );
+    final index = FollowTagMembership.primaryTagNameIndex([a, b, c]);
+    watch.stop();
+
+    expect(changed, {"a", "b", "c"});
+    expect(a.userId, isEmpty);
+    expect(b.userId.length, 10000);
+    expect(c.userId.length, 10000);
+    expect(index.length, 10000);
+    expect(index["u9999"], "颜值");
+    expect(watch.elapsedMilliseconds, lessThan(5000));
+  });
 }

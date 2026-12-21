@@ -35,7 +35,6 @@ import 'package:simple_live_app/services/custom_category_service.dart';
 import 'package:simple_live_app/services/db_service.dart';
 import 'package:simple_live_app/services/ios_audio_session_service.dart';
 import 'package:simple_live_app/services/follow_service.dart';
-import 'package:simple_live_app/services/live_subtitle_service.dart';
 import 'package:simple_live_app/services/mpv_options_service.dart';
 import 'package:simple_live_app/services/player_resource_lifecycle.dart';
 import 'package:simple_live_app/widgets/filter_button.dart';
@@ -1840,11 +1839,6 @@ class LiveRoomController extends PlayerController
       } catch (error, stackTrace) {
         Log.e('关闭直播间停止弹幕失败：id=$playerInstanceId $error', stackTrace);
       }
-      if (Platform.isAndroid) {
-        await LiveSubtitleService.instance.stopAndWait();
-      } else {
-        LiveSubtitleService.instance.stop();
-      }
     } finally {
       try {
         await closePlayerResources();
@@ -2415,15 +2409,6 @@ class LiveRoomController extends PlayerController
       "line=${currentLineIndex + 1}/${playUrls.length} "
       "size=${player.state.width}x${player.state.height}",
     );
-    final subtitleSync = LiveSubtitleService.instance
-        .syncPreviewFromSettings(
-          mediaUrl: finalUrl,
-          httpHeaders: playHeaders,
-        )
-        .then<void>((_) {});
-    unawaited(subtitleSync.catchError((Object error, StackTrace stackTrace) {
-      Log.e('字幕同步失败：id=$playerInstanceId $error', stackTrace);
-    }));
     Log.d("播放链接\n$finalUrl");
   }
 

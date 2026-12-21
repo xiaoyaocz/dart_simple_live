@@ -227,22 +227,27 @@ class BulkDataImportService {
     }
 
     final changedTags = <String, FollowUserTag>{};
-    final primaryChangedFollows = <FollowUser>[];
     final total = users.length;
     var processed = 0;
+
+    if (overwrite) {
+      final importedIds = users.map((item) => item.id).toSet();
+      for (final tag in tags) {
+        final before = tag.userId.length;
+        tag.userId.removeWhere(importedIds.contains);
+        if (tag.userId.length != before) {
+          changedTags[tag.id] = tag;
+        }
+      }
+    }
+    final tagMemberIds = <String, Set<String>>{
+      for (final tag in tags) tag.id: tag.userId.toSet(),
+    };
 
     for (final user in users) {
       processed++;
       final names = tagNamesByUserId[user.id] ??
           FollowSyncMerge.tagNamesFromFollowJson(user.toJson());
-
-      if (overwrite) {
-        for (final tag in tags) {
-          if (tag.userId.remove(user.id)) {
-            changedTags[tag.id] = tag;
-          }
-        }
-      }
 
       for (final name in names) {
         var tag = tagsByName[name];
@@ -253,17 +258,13 @@ class BulkDataImportService {
           }
           tags.add(tag);
           tagsByName[name] = tag;
+          tagMemberIds[tag.id] = <String>{};
         }
-        if (!tag.userId.contains(user.id)) {
+        final members = tagMemberIds[tag.id]!;
+        if (members.add(user.id)) {
           tag.userId.add(user.id);
           changedTags[tag.id] = tag;
         }
-      }
-
-      final primary = FollowTagMembership.primaryTagName(user.id, tags);
-      if (user.tag != primary) {
-        user.tag = primary;
-        primaryChangedFollows.add(user);
       }
 
       await yieldIfNeeded(policy, processed);
@@ -274,6 +275,17 @@ class BulkDataImportService {
         total: total,
         verb: "整理",
       );
+    }
+
+    final primaryTagIndex = FollowTagMembership.primaryTagNameIndex(tags);
+    final primaryChangedFollows = <FollowUser>[];
+    for (final user in users) {
+      final primary =
+          primaryTagIndex[user.id] ?? FollowTagMembership.defaultTagName;
+      if (user.tag != primary) {
+        user.tag = primary;
+        primaryChangedFollows.add(user);
+      }
     }
 
     if (changedTags.isNotEmpty) {
@@ -297,13 +309,14 @@ class BulkDataImportService {
     if (followIds.isEmpty) {
       return;
     }
+    final primaryIndex = FollowTagMembership.primaryTagNameIndex(tags);
     final changed = <FollowUser>[];
     for (final id in followIds) {
       final follow = DBService.instance.followBox.get(id);
       if (follow == null) {
         continue;
       }
-      final primary = FollowTagMembership.primaryTagName(follow.id, tags);
+      final primary = primaryIndex[id] ?? FollowTagMembership.defaultTagName;
       if (follow.tag != primary) {
         follow.tag = primary;
         changed.add(follow);

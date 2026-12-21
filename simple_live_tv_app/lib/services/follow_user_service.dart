@@ -74,6 +74,7 @@ class FollowUserService extends BasePageController<FollowUser> {
   final RxBool batchMode = false.obs;
   final RxSet<String> selectedFollowIds = <String>{}.obs;
   Map<String, DateTime> _lastWatchedMap = {};
+  List<FollowUser> _lastPublishedDisplay = const [];
 
   Timer? updateTimer;
   Timer? _refreshProgressResetTimer;
@@ -120,29 +121,40 @@ class FollowUserService extends BasePageController<FollowUser> {
   Future<void> initTagListWithMigration() async {
     followTagList.assignAll(DBService.instance.getFollowTagList());
     final follows = DBService.instance.getFollowList();
+    final existingNames = followTagList.map((tag) => tag.tag.trim()).toSet();
     bool migrated = false;
     for (final item in follows) {
       final tagName = item.tag.trim();
       if (tagName.isEmpty ||
           tagName == allTagName ||
-          DBService.instance.getFollowTagExistByTag(tagName)) {
+          existingNames.contains(tagName)) {
         continue;
       }
       await DBService.instance.addFollowTag(tagName);
+      existingNames.add(tagName);
       migrated = true;
     }
     if (migrated) {
       followTagList.assignAll(DBService.instance.getFollowTagList());
     }
     // 把实体里的成员关系补全到实体 userId 列表（旧数据只有字符串冗余）
+    final membersByTagName = <String, Set<String>>{};
+    for (final item in follows) {
+      final tagName = item.tag.trim();
+      if (tagName.isEmpty || tagName == allTagName) {
+        continue;
+      }
+      membersByTagName.putIfAbsent(tagName, () => <String>{}).add(item.id);
+    }
     for (final tag in followTagList) {
-      final memberIds = follows
-          .where((item) => item.tag.trim() == tag.tag)
-          .map((item) => item.id)
-          .toSet();
-      bool changed = false;
+      final memberIds = membersByTagName[tag.tag.trim()];
+      if (memberIds == null || memberIds.isEmpty) {
+        continue;
+      }
+      final existing = tag.userId.toSet();
+      var changed = false;
       for (final id in memberIds) {
-        if (!tag.userId.contains(id)) {
+        if (existing.add(id)) {
           tag.userId.add(id);
           changed = true;
         }
@@ -233,7 +245,7 @@ class FollowUserService extends BasePageController<FollowUser> {
           _distinctFollowUsers(DBService.instance.getFollowList())),
     );
     _validateSelectedTag();
-    publishView(force: true);
+    publishView(force: true, sortAll: false);
     if (allList.isEmpty) {
       updating.value = false;
     }
@@ -291,7 +303,9 @@ class FollowUserService extends BasePageController<FollowUser> {
       }
     }
 
-    final displayList = _buildDisplaySource();
+    final displayList = _lastPublishedDisplay.isNotEmpty
+        ? _lastPublishedDisplay
+        : _buildDisplaySource();
     paginationEnabled.value = displayList.length > paginationThreshold;
     if (!paginationEnabled.value) {
       currentDisplayPage.value = 1;
@@ -316,12 +330,13 @@ class FollowUserService extends BasePageController<FollowUser> {
 
   /// 重建展示列表。刷新进行中只刷新在播集合（懒人模式切台依赖它），
   /// 不改动网格顺序，避免条目位移抢走遥控器焦点。
-  void sortList() {
+  void sortList({bool sortAll = true}) {
     final refreshing = updating.value;
-    if (!refreshing) {
+    if (!refreshing && sortAll) {
       allList.assignAll(_sortFollowUsers(allList));
     }
     final displayList = _buildDisplaySource();
+    _lastPublishedDisplay = displayList;
     paginationEnabled.value = displayList.length > paginationThreshold;
     late final List<FollowUser> pageItems;
     if (!paginationEnabled.value) {
@@ -356,7 +371,7 @@ class FollowUserService extends BasePageController<FollowUser> {
   /// 刷新进行中不发布：条目位置保持稳定，卡片状态由各自 Obx 更新，
   /// 否则每次重排都会打断焦点、并让懒人模式读到中间态顺序。
   /// 刷新结束、标签/搜索变化、本地重载时用 force: true 立即发布。
-  void publishView({bool force = false}) {
+  void publishView({bool force = false, bool sortAll = true}) {
     if (!shouldPublishView(force: force, updating: updating.value)) {
       return;
     }
@@ -370,8 +385,10 @@ class FollowUserService extends BasePageController<FollowUser> {
       return;
     }
     _lastPublishAt = now;
-    allList.assignAll(_sortFollowUsers(allList));
-    sortList();
+    if (sortAll) {
+      allList.assignAll(_sortFollowUsers(allList));
+    }
+    sortList(sortAll: false);
     Log.i(
       "关注视图发布 rev=${dataRevision.value} all=${allList.length} "
       "list=${list.length} home=${homeList.length} "
@@ -602,8 +619,9 @@ class FollowUserService extends BasePageController<FollowUser> {
       return false;
     }
     final oldName = tag.tag;
+    final memberIds = tag.userId.toSet();
     for (final item in allList) {
-      if (item.tag.trim() == oldName && !tag.userId.contains(item.id)) {
+      if (item.tag.trim() == oldName && memberIds.add(item.id)) {
         tag.userId.add(item.id);
       }
     }

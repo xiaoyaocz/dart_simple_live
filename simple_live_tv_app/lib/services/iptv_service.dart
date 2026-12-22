@@ -105,6 +105,8 @@ class IptvService extends GetxService {
   AggregatedParseResult? aggregatedCache;
   /// 聚合缓存生成时间，控制自动过期，同步源更新
   final aggregatedCacheTime = Rx<DateTime?>(null);
+  /// 源配置变更后置位：即使关闭进页自动刷新，下次进频道页也必须按新源集合重拉
+  bool _aggregatedCacheInvalidated = false;
   /// 缓存按自然日失效：公开源均为日更，当天有效、次日进入频道页自动重拉
   static bool isSameLocalDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
@@ -413,6 +415,7 @@ class IptvService extends GetxService {
 
   /// 源配置变更后使聚合缓存失效，下次进入频道页按新源集合重拉
   void _invalidateAggregatedCache() {
+    _aggregatedCacheInvalidated = true;
     aggregatedCacheTime.value = null;
   }
 
@@ -845,6 +848,7 @@ class IptvService extends GetxService {
     final result = _buildAggregated(allSourceResults);
     aggregatedCache = result;
     aggregatedCacheTime.value = DateTime.now();
+    _aggregatedCacheInvalidated = false;
     await _persistAggregated(result);
     isLoading.value = false;
     return result;
@@ -1001,11 +1005,16 @@ class IptvService extends GetxService {
     }
   }
 
-  /// 进入频道页取数：「进页自动刷新」关闭且已有缓存时只读缓存，否则按需刷新
+  /// 进入频道页取数：「进页自动刷新」关闭且已有缓存时只读缓存，否则按需刷新；
+  /// 源配置刚变更（增删/启停/改地址）时缓存已被置为失效，即使关闭自动刷新也会重拉
   Future<AggregatedParseResult> loadForEntry({
     void Function(String sourceName, M3uParseResult? result)? onSourceResult,
   }) async {
-    if (!autoRefreshOnEnter && aggregatedCache != null) return aggregatedCache!;
+    if (!autoRefreshOnEnter &&
+        aggregatedCache != null &&
+        !_aggregatedCacheInvalidated) {
+      return aggregatedCache!;
+    }
     return getAggregated(onSourceResult: onSourceResult);
   }
 

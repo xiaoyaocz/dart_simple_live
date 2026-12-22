@@ -151,19 +151,20 @@ class IptvPlayerController extends GetxController {
         lineStatus[l.url] = 0;
       }
     }
-    const concurrency = 10;
-    for (var i = 0; i < urls.length; i += concurrency) {
-      if (_probeCancelled) break;
-      final batch = urls.skip(i).take(concurrency).toList();
-      await Future.wait(batch.map((url) async {
-        // 真实可播性探测：HTTP 错误码、200 非视频、m3u8 分片断流都会判红
-        final result = await IptvLineProbe.probe(dio, url);
-        _recordProbe(url, result.status, result.latencyMs);
-      }));
+    try {
+      // worker 池并发探测：播放页线路少，强制复探时同样真实校验可播性
+      await IptvLineProbe.probeAll(
+        dio,
+        urls,
+        isCancelled: () => _probeCancelled,
+        onResult: (url, result) =>
+            _recordProbe(url, result.status, result.latencyMs),
+      );
+    } finally {
+      probing.value = false;
+      if (_probeDio == dio) _probeDio = null;
+      dio.close();
     }
-    probing.value = false;
-    dio.close();
-    if (_probeDio == dio) _probeDio = null;
   }
 
   void _recordProbe(String url, int status, int latencyMs) {

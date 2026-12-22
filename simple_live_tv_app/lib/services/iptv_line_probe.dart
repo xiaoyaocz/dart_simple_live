@@ -29,6 +29,13 @@ class IptvLineProbe {
   /// 绿色/黄色的耗时分界
   static const int fastThresholdMs = 2000;
 
+  /// 每条线路探测总预算（含 m3u8 子清单/分片），超时直接判不可用，
+  /// 避免一条慢线路长时间占住并发通道
+  static const Duration overallTimeout = Duration(seconds: 10);
+
+  /// 默认探测并发数：worker 池模式，一条慢线路不会拖住同批其余线路
+  static const int defaultConcurrency = 16;
+
   /// 每次请求最多读取的字节数，足够判断文件类型与取到 m3u8 首个地址
   static const int _maxBytes = 2048;
 
@@ -42,27 +49,64 @@ class IptvLineProbe {
   static Future<IptvLineProbeResult> probe(Dio dio, String url) async {
     final sw = Stopwatch()..start();
     try {
-      final resp = await _fetch(dio, url);
-      if (resp == null) return _fail(sw, "无响应");
-      if (resp.status != 200 && resp.status != 206) {
-        return _fail(sw, "HTTP ${resp.status}");
-      }
-      if (resp.bytes.isEmpty) return _fail(sw, "空响应");
-      if (_isHls(resp.bytes)) {
-        final hls = await _verifyHls(dio, resp.url, resp.bytes, 0);
-        if (!hls.ok) return _fail(sw, hls.detail);
-      } else if (!_isMedia(resp.bytes)) {
-        return _fail(sw, "非视频内容: ${_snippet(resp.bytes)}");
-      }
-      final ms = sw.elapsedMilliseconds;
-      return IptvLineProbeResult(
-        ms < fastThresholdMs ? 1 : 2,
-        ms,
-        "ok",
+      return await _probeOnce(dio, url, sw).timeout(
+        overallTimeout,
+        onTimeout: () => _fail(sw, "探测超时"),
       );
     } catch (e) {
       return _fail(sw, _shortError(e));
     }
+  }
+
+  /// 并发探测一批线路：固定数量 worker 依次领取下一条，任一条慢或超时不影响其他通道；
+  /// 结果逐条回调，取消后不再回调。
+  static Future<void> probeAll(
+    Dio dio,
+    List<String> urls, {
+    int concurrency = defaultConcurrency,
+    required bool Function() isCancelled,
+    required void Function(String url, IptvLineProbeResult result) onResult,
+  }) async {
+    if (urls.isEmpty || concurrency <= 0) return;
+    var next = 0;
+    Future<void> worker() async {
+      while (!isCancelled()) {
+        final index = next++;
+        if (index >= urls.length) return;
+        final url = urls[index];
+        final result = await probe(dio, url);
+        if (isCancelled()) return;
+        onResult(url, result);
+      }
+    }
+
+    final workerCount = concurrency < urls.length ? concurrency : urls.length;
+    await Future.wait(List.generate(workerCount, (_) => worker()));
+  }
+
+  static Future<IptvLineProbeResult> _probeOnce(
+    Dio dio,
+    String url,
+    Stopwatch sw,
+  ) async {
+    final resp = await _fetch(dio, url);
+    if (resp == null) return _fail(sw, "无响应");
+    if (resp.status != 200 && resp.status != 206) {
+      return _fail(sw, "HTTP ${resp.status}");
+    }
+    if (resp.bytes.isEmpty) return _fail(sw, "空响应");
+    if (_isHls(resp.bytes)) {
+      final hls = await _verifyHls(dio, resp.url, resp.bytes, 0);
+      if (!hls.ok) return _fail(sw, hls.detail);
+    } else if (!_isMedia(resp.bytes)) {
+      return _fail(sw, "非视频内容: ${_snippet(resp.bytes)}");
+    }
+    final ms = sw.elapsedMilliseconds;
+    return IptvLineProbeResult(
+      ms < fastThresholdMs ? 1 : 2,
+      ms,
+      "ok",
+    );
   }
 
   static IptvLineProbeResult _fail(Stopwatch sw, String detail) =>

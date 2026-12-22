@@ -168,7 +168,6 @@ class IptvChannelsController extends BaseController {
       receiveTimeout: const Duration(seconds: 5),
     ));
     _probeDio = dio;
-    const concurrency = 10;
     // 超出单轮探测上限的线路不发起请求；已有最近已知状态的保持展示，仅未知线路标灰色
     if (pending.length > maxProbeCount) {
       for (var i = maxProbeCount; i < pending.length; i++) {
@@ -179,15 +178,14 @@ class IptvChannelsController extends BaseController {
       pending.removeRange(maxProbeCount, pending.length);
     }
     try {
-      for (var i = 0; i < pending.length; i += concurrency) {
-        if (_probeCancelled) return;
-        final batch = pending.skip(i).take(concurrency).toList();
-        await Future.wait(batch.map((url) async {
-          // 真实可播性探测：HTTP 错误码、200 非视频、m3u8 分片断流都会判红
-          final result = await IptvLineProbe.probe(dio, url);
-          _recordLineStatus(url, result.status, result.latencyMs);
-        }));
-      }
+      // worker 池并发探测：慢线路不拖住其他通道，真实可播性校验（HTTP 错误码、200 非视频、m3u8 分片断流都会判红）
+      await IptvLineProbe.probeAll(
+        dio,
+        pending,
+        isCancelled: () => _probeCancelled,
+        onResult: (url, result) =>
+            _recordLineStatus(url, result.status, result.latencyMs),
+      );
     } finally {
       if (_probeDio == dio) {
         _probeDio = null;

@@ -103,4 +103,44 @@ void main() {
       dio.close();
     }
   });
+
+  test('probeAll 逐条回调全部线路结果，取消后不再回调', () async {
+    final urls = [
+      "$base/ok.m3u8",
+      "$base/403",
+      "$base/direct.ts",
+      "$base/broken.m3u8",
+    ];
+    final dio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 3),
+      receiveTimeout: const Duration(seconds: 3),
+    ));
+    try {
+      final got = <String, int>{};
+      await IptvLineProbe.probeAll(
+        dio,
+        urls,
+        concurrency: 4,
+        isCancelled: () => false,
+        onResult: (url, result) => got[url] = result.status,
+      );
+      expect(got.length, 4);
+      expect(got["$base/ok.m3u8"], 1);
+      expect(got["$base/direct.ts"], 1);
+      expect(got["$base/403"], 3);
+      expect(got["$base/broken.m3u8"], 3);
+
+      var callbacks = 0;
+      await IptvLineProbe.probeAll(
+        dio,
+        urls,
+        concurrency: 2,
+        isCancelled: () => true,
+        onResult: (_, __) => callbacks++,
+      );
+      expect(callbacks, 0);
+    } finally {
+      dio.close();
+    }
+  });
 }

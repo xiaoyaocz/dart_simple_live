@@ -38,12 +38,12 @@
 - 每个在用源都配了 `gh.bravetimes.cn` 镜像作第二地址：主地址 5 秒超时后自动切换，避免 GitHub raw 偶发 15–36 秒慢响应导致整源拉取失败
 
 > [!NOTE]
-> 以上调整已写入代码：`simple_live_tv_app/lib/services/iptv_service.dart` 的 `defaultPresetSourcePool` 现为上述 7 个源；靠 `IptvPresetVersion` 版本号迁移，升级后自动启用新增预置源并清空旧聚合缓存与旧探活状态，不需要用户手动重配。探活逻辑同步改为真实可播性校验（见第二节）。改动尚未重新编译，等下次构建生效。
+> 以上调整已写入代码：`simple_live_app/lib/services/iptv_service.dart` 与 `simple_live_tv_app/lib/services/iptv_service.dart` 的 `defaultPresetSourcePool` 现均为上述 7 个源；靠 `IptvPresetVersion` 版本号迁移，升级后自动启用新增预置源并清空旧聚合缓存与旧探活状态，不需要用户手动重配。探活逻辑同步改为真实可播性校验（见第二节），移动端/桌面端与 TV 端同步生效。改动尚未重新编译，等下次构建生效。
 
 
 ## 二、为什么显示绿色却播不了
 
-先看旧版软件里绿色是怎么判定的（TV 端 iptv_channels_controller.dart / 播放页 iptv_player_controller.dart）：
+先看旧版软件里绿色是怎么判定的（移动端/桌面端与 TV 端的 iptv_channels_controller.dart / iptv_player_controller.dart 逻辑一致）：
 
 - 频道页探活用 Dio 对线路地址发 `GET + Range: bytes=0-1023`，连接/读取超时各 5 秒。只要拿到 HTTP 响应且耗时小于 2 秒就记绿色（1），2 秒以上记黄色（2）；请求抛错时，只要带 HTTP 状态码（如 403、404、400、500）也按耗时记绿/黄；只有连接超时、DNS 失败、SSL 错误这类拿不到响应的才标红（3）。
 - 也就是说，绿色只代表「服务器很快回了一个 HTTP 响应」，不代表「这里有视频流」。
@@ -167,7 +167,7 @@
 
 ### 5.1 预置源
 
-当前版本内置的 7 个预置源：bestfan全量源、TVBox_live精选源、xisohi全量源、DataShare海外源、YueChan GNTV源、zilong地方源、vbskycn全量源（对应 `simple_live_tv_app/lib/services/iptv_service.dart` 的 `defaultPresetSourcePool`，每个源带 `gh.bravetimes.cn` 镜像）。旧预置源（suxuang、zhi35、fanmingming 两条、hujingguang、hacks.tools、peterh、iptv-org）已从预置列表移除；老用户升级后通过 `IptvPresetVersion` 自动迁移：新增预置源自动启用、用户原有的启停选择保留、旧聚合缓存和旧探活状态清空。自定义源不受影响。
+当前版本内置的 7 个预置源：bestfan全量源、TVBox_live精选源、xisohi全量源、DataShare海外源、YueChan GNTV源、zilong地方源、vbskycn全量源（移动端/桌面端与 TV 端的 `lib/services/iptv_service.dart` 中 `defaultPresetSourcePool` 一致，每个源带 `gh.bravetimes.cn` 镜像）。旧预置源（suxuang、zhi35、fanmingming 两条、hujingguang、hacks.tools、peterh、iptv-org）已从预置列表移除；老用户升级后通过 `IptvPresetVersion` 自动迁移：新增预置源自动启用、用户原有的启停选择保留、旧聚合缓存和旧探活状态清空。自定义源不受影响。
 
 启动后自动聚合全部启用源的频道，跨源同名频道合并为多线路。管理入口：
 

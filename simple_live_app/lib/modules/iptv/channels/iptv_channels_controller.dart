@@ -9,6 +9,7 @@ import 'package:simple_live_app/models/db/iptv_favorite.dart';
 import 'package:simple_live_app/modules/iptv/parser/aggregated_channel.dart';
 import 'package:simple_live_app/modules/iptv/parser/m3u_parser.dart';
 import 'package:simple_live_app/models/db/iptv_tag.dart';
+import 'package:simple_live_app/services/iptv_line_probe.dart';
 import 'package:simple_live_app/services/iptv_service.dart';
 
 class IptvChannelsController extends BaseController {
@@ -47,7 +48,7 @@ class IptvChannelsController extends BaseController {
   final Map<String, GlobalKey> groupItemKeys = {};
   final Map<String, GlobalKey> sourceItemKeys = {};
 
-  /// 线路连通状态：0=检测中，1=绿色（连通快），2=黄色（连通慢），3=红色（失败），4=未检测（超出上限，灰色静态）
+  /// 线路连通状态：0=检测中，1=绿色（校验可播且快），2=黄色（校验可播但慢），3=红色（不可用），4=未检测（超出上限，灰色静态）
   final lineStatus = <String, int>{}.obs;
 
   /// 单轮探测上限：国际源线路可达上万条，超过上限的线路标记为未检测，不做网络探测
@@ -165,7 +166,6 @@ class IptvChannelsController extends BaseController {
     final dio = Dio(BaseOptions(
       connectTimeout: const Duration(seconds: 5),
       receiveTimeout: const Duration(seconds: 5),
-      headers: {"Range": "bytes=0-1023"},
     ));
     _probeDio = dio;
     const concurrency = 10;
@@ -178,26 +178,21 @@ class IptvChannelsController extends BaseController {
       }
       pending.removeRange(maxProbeCount, pending.length);
     }
-    for (var i = 0; i < pending.length; i += concurrency) {
-      if (_probeCancelled) return;
-      final batch = pending.skip(i).take(concurrency).toList();
-      await Future.wait(batch.map((url) async {
-        final sw = Stopwatch()..start();
-        try {
-          // 用GET Range替代HEAD，兼容不支持HEAD的流媒体服务器
-          await dio.get(url);
-          final ms = sw.elapsedMilliseconds;
-          _recordLineStatus(url, ms < 2000 ? 1 : 2, ms);
-        } catch (e) {
-          final ms = sw.elapsedMilliseconds;
-          // 403/401但能连通也算可用，仅网络超时/连接失败标红
-          if (e is DioException && (e.response?.statusCode ?? 0) > 0) {
-            _recordLineStatus(url, ms < 2000 ? 1 : 2, ms);
-          } else {
-            _recordLineStatus(url, 3, ms);
-          }
-        }
-      }));
+    try {
+      for (var i = 0; i < pending.length; i += concurrency) {
+        if (_probeCancelled) return;
+        final batch = pending.skip(i).take(concurrency).toList();
+        await Future.wait(batch.map((url) async {
+          // 真实可播性探测：HTTP 错误码、200 非视频、m3u8 分片断流都会判红
+          final result = await IptvLineProbe.probe(dio, url);
+          _recordLineStatus(url, result.status, result.latencyMs);
+        }));
+      }
+    } finally {
+      if (_probeDio == dio) {
+        _probeDio = null;
+        dio.close();
+      }
     }
   }
 

@@ -208,14 +208,14 @@ class IptvPlayerPage extends GetView<IptvPlayerController> {
     );
   }
 
-  /// 线路探活文案：地址区分同源多线路，附带连通状态与延迟；未检测过只展示地址
+  /// 线路探活文案：地址区分同源多线路，附带可播状态与延迟；未检测过只展示地址
   Text _lineStatusText(String url) {
     final status = controller.displayStatus(url);
     final ms = IptvService.instance.lastKnownLineInfo(url)?.latencyMs ?? 0;
     final statusText = switch (status) {
-      1 => "连通良好 · ${ms}ms",
-      2 => "连通较慢 · ${ms}ms",
-      3 => "探测失败",
+      1 => "可播 · ${ms}ms",
+      2 => "可播（较慢） · ${ms}ms",
+      3 => "不可用",
       _ => "",
     };
     final text = statusText.isEmpty ? url : "$statusText\n$url";

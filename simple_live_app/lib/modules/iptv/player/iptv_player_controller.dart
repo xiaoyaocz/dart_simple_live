@@ -20,6 +20,7 @@ import 'package:simple_live_app/modules/live_room/player/player_controller.dart'
         resolvePlayerFullscreenOrientationPolicy,
         shouldRequestAndroidPlayerLandscape,
         shouldUseAndroidPhoneOrientationPolicy;
+import 'package:simple_live_app/services/iptv_line_probe.dart';
 import 'package:simple_live_app/services/iptv_service.dart';
 import 'package:simple_live_app/services/mpv_options_service.dart';
 import 'package:simple_live_core/simple_live_core.dart';
@@ -146,7 +147,6 @@ class IptvPlayerController extends GetxController {
     final dio = Dio(BaseOptions(
       connectTimeout: const Duration(seconds: 5),
       receiveTimeout: const Duration(seconds: 5),
-      headers: {"Range": "bytes=0-1023"},
     ));
     _probeDio = dio;
     final urls = <String>[];
@@ -162,20 +162,9 @@ class IptvPlayerController extends GetxController {
       if (_probeCancelled) break;
       final batch = urls.skip(i).take(concurrency).toList();
       await Future.wait(batch.map((url) async {
-        final sw = Stopwatch()..start();
-        try {
-          await dio.get(url);
-          final ms = sw.elapsedMilliseconds;
-          _recordProbe(url, ms < 2000 ? 1 : 2, ms);
-        } catch (e) {
-          final ms = sw.elapsedMilliseconds;
-          // 403/401但能连通也算可用，仅网络超时/连接失败标红
-          if (e is DioException && (e.response?.statusCode ?? 0) > 0) {
-            _recordProbe(url, ms < 2000 ? 1 : 2, ms);
-          } else {
-            _recordProbe(url, 3, ms);
-          }
-        }
+        // 真实可播性探测：HTTP 错误码、200 非视频、m3u8 分片断流都会判红
+        final result = await IptvLineProbe.probe(dio, url);
+        _recordProbe(url, result.status, result.latencyMs);
       }));
     }
     probing.value = false;

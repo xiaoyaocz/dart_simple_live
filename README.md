@@ -172,27 +172,23 @@ TV 下载建议：
 ### 源列表与作者信息
 | 源名称 | 作者 | 项目地址 | 开源协议 | 说明 |
 | --- | --- | --- | --- | --- |
-| suxuang全量源 | suxuang | [suxuang/myIPTV](https://github.com/suxuang/myIPTV) | 项目开源 | 全量多节点源，频道覆盖全面，每日自动更新 |
-| vbskycn 全量源 | vbskycn | [vbskycn/iptv](https://github.com/vbskycn/iptv) | 项目开源 | 427 个频道，覆盖完整央视、卫视与地方省份台，每 6 小时自动更新 |
-| zhi35聚合源 | zhi35 | [zhi35/iptv](https://github.com/zhi35/iptv) | 项目开源 | 每日 3 更，含港澳台与直播中国慢直播，IPv4+IPv6 |
-| fanmingming咪咕源 | fanmingming | [fanmingming/live](https://github.com/fanmingming/live) | GPL-3.0 | 最知名公开源，咪咕/央视频 CDN 189 频道，每日多更 |
-| fanmingmingIPv6源 | fanmingming | [fanmingming/live](https://github.com/fanmingming/live) | GPL-3.0 | 经典 IPv6 列表，需终端支持 IPv6 网络 |
-| hujingguang实时源 | hujingguang | [hujingguang/ChinaIPTV](https://github.com/hujingguang/ChinaIPTV) | 项目开源 | 405 频道央视+省市台，小时级近实时更新 |
-| hacks.tools日更源 | hacks.tools | [iptv.hacks.tools](https://iptv.hacks.tools/) | 项目开源 | 每日多次更新，卫视/地方/电影/儿童丰富 |
-| xisohi全量源 | xisohi | [xisohi/CHINA-IPTV](https://github.com/xisohi/CHINA-IPTV) | 项目开源 | TXT 格式 1200+ 条，含教育台与台港澳 |
-| iptv-org国际源 | iptv-org | [iptv-org/iptv](https://github.com/iptv-org/iptv) | Unlicense | 全球 11000+ 频道，国际频道为主 |
-| DataShare海外源 | DataShare-duo | [DataShare-duo/IPTV-Source](https://github.com/DataShare-duo/IPTV-Source) | 项目开源 | 海外节点直连，CDN加速，适配境外网络，央视频道完整 |
-| peterh 镜像源 | peterhchina | [peterhchina.github.io/iptv/](https://peterhchina.github.io/iptv/) | 项目开源 | 全量源同步镜像，每日自动更新 |
+| bestfan全量源 | best-fan | [best-fan/iptv-sources](https://github.com/best-fan/iptv-sources) | MIT | 每日自动构建，367 条线路，央视与卫视覆盖最全 |
+| TVBox_live精选源 | Supprise0901 | [Supprise0901/TVBox_live](https://github.com/Supprise0901/TVBox_live) | 项目开源 | 每日测速优选，785 条线路，央视、卫视与地方频道全覆盖 |
+| xisohi全量源 | xisohi | [xisohi/CHINA-IPTV](https://github.com/xisohi/CHINA-IPTV) | 项目开源 | TXT 格式 1200+ 条，含教育台与台港澳，按省单播库 |
+| DataShare海外源 | DataShare-duo | [DataShare-duo/IPTV-Source](https://github.com/DataShare-duo/IPTV-Source) | 项目开源 | 海外节点直连，CDN 加速，适配境外网络，央视频道完整 |
+| YueChan GNTV源 | YueChan | [YueChan/Live](https://github.com/YueChan/Live) | 项目开源 | 每日多次更新，国际、港台、央视卫视与地方频道 |
+| zilong地方源 | zilong7728 | [zilong7728/Collect-IPTV](https://github.com/zilong7728/Collect-IPTV) | 项目开源 | 每日更新，556 频道，地方台丰富 |
+| vbskycn全量源 | vbskycn | [vbskycn/iptv](https://github.com/vbskycn/iptv) | 项目开源 | 地方、电影与纪录频道丰富，每 6 小时自动更新 |
 
-全部源地址的详细实测数据（频道数、协议分布、镜像链、专项列表）见仓库根目录 `IPTV_SOURCES.md`。刷新时可选仅更新部分源，不喜欢的源可停用或删除。
+全部源地址的详细实测数据（频道数、协议分布、镜像链、已下架旧源与专项列表）见仓库根目录 `IPTV_SOURCES.md`。刷新时可选仅更新部分源，不喜欢的源可停用或删除。
 
 ### 作者重要提示
 根据 vbskycn 源官方说明：
 > 不观看节目的时候建议退出软件，保持后台运行会让设备持续全速运行，浪费电力、占用网络带宽，同时消耗源服务器带宽，加速设备老化。如果服务器检测到设备异常浪费大量带宽，可能会自动封禁对应 IP 地址。
 
 ### 分流与容灾逻辑
-- 首次启动会从前 3 个全量源中随机选择一个作为默认，避免所有用户集中访问同一服务器，自动分摊流量压力。
-- 每个源配置多个镜像地址，单地址 5 秒连接超时后自动切换，所有源全部无法访问才会报错，用户无需手动操作。
+- 首次启动使用第一个启用的预置源作为默认订阅，其余源参与聚合，同名频道合并为多线路；已下架旧源的老用户升级后自动迁移到新预置源池。
+- 每个源配置 GitHub raw 与 `gh.bravetimes.cn` 镜像地址，主地址 5 秒超时后自动切换，所有启用源全部无法访问才会报错，用户无需手动操作。
 - 所有源内的作者公告、赞助宣传频道均完整保留，不会被自动过滤。
 
 ## APP 支持平台

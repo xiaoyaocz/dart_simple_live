@@ -134,83 +134,47 @@ class IptvService extends GetxService {
     ...customSources,
   ];
 
+  /// 预置源池版本：调整预置源组成时递增，用于把新增源自动启用并让旧缓存失效
+  static const int presetPoolVersion = 2;
+
+  /// 上一版预置源名称：迁移时只自动启用新增源，避免重置用户对保留源的启停选择
+  static const List<String> _legacyPresetNames = [
+    "suxuang全量源",
+    "vbskycn全量源",
+    "zhi35聚合源",
+    "fanmingming咪咕源",
+    "fanmingmingIPv6源",
+    "hujingguang实时源",
+    "hacks.tools日更源",
+    "xisohi全量源",
+    "iptv-org国际源",
+    "DataShare海外源",
+    "peterh镜像源",
+  ];
+
   /// 默认预置公开源池，不可直接修改，用户删除后可通过恢复默认还原，按优先级排序
-  /// 全部为日更级公开源，地址均经直连实测可达；镜像链按「原始 → ghfast.top → gh-proxy」兜底，
-  /// 致谢与来源详见 THANKS.md 与 IPTV_SOURCES.md
+  /// 2026-12-22 依据 tools/iptv 实测调整：新增 bestfan全量源、TVBox_live精选源、YueChan GNTV源、
+  /// zilong地方源，下架全部失效或严重退化的旧源；每个源带 GitHub raw 与 gh.bravetimes.cn 镜像，
+  /// 主地址 5 秒超时后自动切换镜像；致谢与来源详见 THANKS.md 与 IPTV_SOURCES.md
   static const List<IptvSourceMeta> defaultPresetSourcePool = [
     IptvSourceMeta(
-      name: "suxuang全量源",
-      author: "suxuang",
-      projectUrl: "https://github.com/suxuang/myIPTV",
-      description: "频道数量全，多节点容灾，每日自动更新，央视频道完整",
+      name: "bestfan全量源",
+      author: "best-fan",
+      projectUrl: "https://github.com/best-fan/iptv-sources",
+      description: "每日检测更新，央视/卫视最全，367条线路",
       urls: [
-        "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
-        "https://ghfast.top/https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
-        "https://gh-proxy.com/raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
+        "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_all.m3u8",
+        "https://gh.bravetimes.cn/https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_all.m3u8",
       ],
     ),
     IptvSourceMeta(
-      name: "vbskycn全量源",
-      author: "vbskycn",
-      projectUrl: "https://github.com/vbskycn/iptv",
-      description: "400+频道，省份分组完整，6小时自动更新",
+      name: "TVBox_live精选源",
+      author: "Supprise0901",
+      projectUrl: "https://github.com/Supprise0901/TVBox_live",
+      description: "每日测速优选，785条线路，央视/卫视/地方全覆盖",
       urls: [
-        "https://raw.githubusercontent.com/vbskycn/iptv/refs/heads/master/tv/iptv4.m3u",
-        "https://ghfast.top/https://raw.githubusercontent.com/vbskycn/iptv/refs/heads/master/tv/iptv4.m3u",
-        "https://gh-proxy.com/raw.githubusercontent.com/vbskycn/iptv/refs/heads/master/tv/iptv4.m3u",
-        "https://peterhchina.github.io/iptv/IPTV-V4.m3u",
-      ],
-    ),
-    IptvSourceMeta(
-      name: "zhi35聚合源",
-      author: "zhi35",
-      projectUrl: "https://github.com/zhi35/iptv",
-      description: "每日3更，央视/卫视/地方/港澳台/直播中国，IPv4+IPv6",
-      urls: [
-        "https://live.zhi35.com/iptv.m3u",
-        "https://raw.githubusercontent.com/zhi35/iptv/master/iptv.m3u",
-        "https://ghfast.top/https://raw.githubusercontent.com/zhi35/iptv/master/iptv.m3u",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/zhi35/iptv/master/iptv.m3u",
-      ],
-    ),
-    IptvSourceMeta(
-      name: "fanmingming咪咕源",
-      author: "fanmingming",
-      projectUrl: "https://github.com/fanmingming/live",
-      description: "最知名源，咪咕/央视频CDN，189频道央视体育齐全，每日多更",
-      urls: [
-        "https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/itv.m3u",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/itv.m3u",
-      ],
-    ),
-    IptvSourceMeta(
-      name: "fanmingmingIPv6源",
-      author: "fanmingming",
-      projectUrl: "https://github.com/fanmingming/live",
-      description: "经典IPv6列表，82频道央视卫视，需终端支持IPv6网络",
-      urls: [
-        "https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/ipv6.m3u",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/fanmingming/live/main/tv/m3u/ipv6.m3u",
-      ],
-    ),
-    IptvSourceMeta(
-      name: "hujingguang实时源",
-      author: "hujingguang",
-      projectUrl: "https://github.com/hujingguang/ChinaIPTV",
-      description: "每小时级更新，405频道央视+省市台，近实时抓取",
-      urls: [
-        "https://raw.githubusercontent.com/hujingguang/ChinaIPTV/main/cnTV1_ALL.m3u8",
-        "https://ghfast.top/https://raw.githubusercontent.com/hujingguang/ChinaIPTV/main/cnTV1_ALL.m3u8",
-      ],
-    ),
-    IptvSourceMeta(
-      name: "hacks.tools日更源",
-      author: "hacks.tools",
-      projectUrl: "https://iptv.hacks.tools/",
-      description: "每日多次更新，卫视/地方/电影/儿童丰富，央视频道较少",
-      urls: [
-        "https://live.hacks.tools/tv/iptv4.m3u",
-        "https://live.hacks.tools/tv/iptv4.txt",
+        "https://raw.githubusercontent.com/Supprise0901/TVBox_live/main/live.txt",
+        "https://gh.bravetimes.cn/https://raw.githubusercontent.com/Supprise0901/TVBox_live/main/live.txt",
       ],
     ),
     IptvSourceMeta(
@@ -220,17 +184,7 @@ class IptvService extends GetxService {
       description: "TXT格式1200+条，央视/卫视/地方/教育/台港澳，按省单播库",
       urls: [
         "https://raw.githubusercontent.com/xisohi/CHINA-IPTV/main/TV/live.txt",
-        "https://ghfast.top/https://raw.githubusercontent.com/xisohi/CHINA-IPTV/main/TV/live.txt",
-      ],
-    ),
-    IptvSourceMeta(
-      name: "iptv-org国际源",
-      author: "iptv-org",
-      projectUrl: "https://github.com/iptv-org/iptv",
-      description: "全球11000+频道，国际频道为主，每日自动校验",
-      urls: [
-        "https://iptv-org.github.io/iptv/index.m3u",
-        "https://live.hacks.tools/iptv/index.m3u",
+        "https://gh.bravetimes.cn/https://raw.githubusercontent.com/xisohi/CHINA-IPTV/main/TV/live.txt",
       ],
     ),
     IptvSourceMeta(
@@ -240,15 +194,37 @@ class IptvService extends GetxService {
       description: "海外节点直连，CDN加速，央视频道完整，适配境外网络",
       urls: [
         "https://raw.githubusercontent.com/DataShare-duo/IPTV-Source/refs/heads/main/movie_live.txt",
-        "https://ghfast.top/https://raw.githubusercontent.com/DataShare-duo/IPTV-Source/refs/heads/main/movie_live.txt",
+        "https://gh.bravetimes.cn/https://raw.githubusercontent.com/DataShare-duo/IPTV-Source/refs/heads/main/movie_live.txt",
       ],
     ),
     IptvSourceMeta(
-      name: "peterh镜像源",
-      author: "peterhchina",
-      projectUrl: "https://peterhchina.github.io/iptv/",
-      description: "vbskycn镜像，备用源，每日自动更新",
+      name: "YueChan GNTV源",
+      author: "YueChan",
+      projectUrl: "https://github.com/YueChan/Live",
+      description: "每日多次更新，国际/港台/央视卫视/地方，158频道",
       urls: [
+        "https://raw.githubusercontent.com/YueChan/Live/main/GNTV.m3u",
+        "https://gh.bravetimes.cn/https://raw.githubusercontent.com/YueChan/Live/main/GNTV.m3u",
+      ],
+    ),
+    IptvSourceMeta(
+      name: "zilong地方源",
+      author: "zilong7728",
+      projectUrl: "https://github.com/zilong7728/Collect-IPTV",
+      description: "每4小时更新，地方台丰富，556频道",
+      urls: [
+        "https://raw.githubusercontent.com/zilong7728/Collect-IPTV/main/best_sorted.m3u",
+        "https://gh.bravetimes.cn/https://raw.githubusercontent.com/zilong7728/Collect-IPTV/main/best_sorted.m3u",
+      ],
+    ),
+    IptvSourceMeta(
+      name: "vbskycn全量源",
+      author: "vbskycn",
+      projectUrl: "https://github.com/vbskycn/iptv",
+      description: "地方/电影/纪录丰富，6小时更新，央视频道较少",
+      urls: [
+        "https://raw.githubusercontent.com/vbskycn/iptv/refs/heads/master/tv/iptv4.m3u",
+        "https://gh.bravetimes.cn/https://raw.githubusercontent.com/vbskycn/iptv/refs/heads/master/tv/iptv4.m3u",
         "https://peterhchina.github.io/iptv/IPTV-V4.m3u",
       ],
     ),
@@ -264,16 +240,7 @@ class IptvService extends GetxService {
       [],
     );
     deletedPresetNames.assignAll(savedDeleted.cast<String>());
-    // 加载源启用状态，默认全部当前预置源启用
-    final defaultEnabled = currentPresetSourcePool.map((e) => e.name).toList();
-    final savedEnabled = LocalStorageService.instance.getValue<List<dynamic>>(
-      LocalStorageService.kIptvSourceEnabled,
-      defaultEnabled,
-    );
-    enabledSourceNames.assignAll(savedEnabled.cast<String>().where((name) =>
-      currentPresetSourcePool.any((e) => e.name == name) || customSources.any((e) => e.name == name)
-    ).toList());
-    // 加载保存的自定义源
+    // 加载保存的自定义源（先于启用状态加载，启用列表校验需要用到）
     final savedCustom = LocalStorageService.instance.getValue<List<dynamic>>(
       LocalStorageService.kIptvCustomSources,
       [],
@@ -287,8 +254,57 @@ class IptvService extends GetxService {
         urls: List<String>.from(map["urls"]),
       );
     }));
+    // 加载源启用状态，默认全部当前预置源启用
+    final defaultEnabled = currentPresetSourcePool.map((e) => e.name).toList();
+    final savedEnabled = LocalStorageService.instance.getValue<List<dynamic>>(
+      LocalStorageService.kIptvSourceEnabled,
+      defaultEnabled,
+    );
+    final enabled = savedEnabled.cast<String>().where((name) =>
+      currentPresetSourcePool.any((e) => e.name == name) || customSources.any((e) => e.name == name)
+    ).toList();
+    // 预置源池升级：新版本新增的预置源自动启用（保留用户对原有源的启停选择），
+    // 旧聚合缓存与旧探活口径下的线路状态不再沿用
+    final savedPresetVersion = LocalStorageService.instance.getValue<int>(
+      LocalStorageService.kIptvPresetVersion,
+      1,
+    );
+    final presetMigrated = savedPresetVersion < presetPoolVersion;
+    if (presetMigrated) {
+      for (final e in currentPresetSourcePool) {
+        if (!_legacyPresetNames.contains(e.name) && !enabled.contains(e.name)) {
+          enabled.add(e.name);
+        }
+      }
+      await LocalStorageService.instance.setValue(
+        LocalStorageService.kIptvPresetVersion,
+        presetPoolVersion,
+      );
+      await LocalStorageService.instance.setValue(
+        LocalStorageService.kIptvSourceEnabled,
+        enabled,
+      );
+      await LocalStorageService.instance.setValue(
+        LocalStorageService.kIptvLineKnownStatus,
+        <String, dynamic>{},
+      );
+    }
+    // 兜底：至少保留一个启用源，避免启用列表为空
+    if (enabled.isEmpty && currentPresetSourcePool.isNotEmpty) {
+      enabled.addAll(currentPresetSourcePool.map((e) => e.name));
+    }
+    enabledSourceNames.assignAll(enabled);
     // 启动时从磁盘恢复上次聚合结果（可能已过期，用于秒开与拉取全败兜底）
-    _loadPersistedAggregated();
+    if (presetMigrated) {
+      aggregatedCache = null;
+      aggregatedCacheTime.value = null;
+      await LocalStorageService.instance.setValue(
+        LocalStorageService.kIptvAggregatedCache,
+        "",
+      );
+    } else {
+      _loadPersistedAggregated();
+    }
     // 恢复源健康统计（镜像寻优与分级依据）
     _loadSourceHealth();
     // 恢复线路最近已知状态（排序与红绿灯暖启动）

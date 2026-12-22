@@ -23,6 +23,9 @@ class LocalStorageService extends GetxService {
   static const String kIptvCustomSources = "IptvCustomSources";
   static const String kIptvDeletedSources = "IptvDeletedSources";
 
+  /// 预置源池版本：用于升级时自动启用新增预置源并使旧缓存失效
+  static const String kIptvPresetVersion = "IptvPresetVersion";
+
   /// IPTV 聚合频道缓存（JSON，含时间戳），冷启动秒开与断网兜底
   static const String kIptvAggregatedCache = "IptvAggregatedCache";
 

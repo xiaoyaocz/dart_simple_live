@@ -154,6 +154,22 @@ class SettingsPage extends GetView<SettingsController> {
         AppStyle.vGap24,
         Obx(
           () => SettingsItemWidget(
+            foucsNode: controller.exoPlayerFocusNode,
+            autofocus: controller.exoPlayerFocusNode.isFoucsed.value,
+            title: "优先播放内核",
+            items: const {
+              0: "media_kit",
+              1: "ExoPlayer (HLS)",
+            },
+            value: AppSettingsController.instance.useExoPlayer.value ? 1 : 0,
+            onChanged: (e) {
+              AppSettingsController.instance.setUseExoPlayer(e == 1);
+            },
+          ),
+        ),
+        AppStyle.vGap24,
+        Obx(
+          () => SettingsItemWidget(
             foucsNode: controller.compatibleModeFocusNode,
             autofocus: controller.compatibleModeFocusNode.isFoucsed.value,
             title: "兼容模式",
@@ -486,7 +502,7 @@ class SettingsPage extends GetView<SettingsController> {
           focusNode: controller.versionFocusNode,
           title: "版本",
           subtitle: "v${Utils.packageInfo.version}",
-          onTap: ()=>{},
+          onTap: () => {},
         ),
       ],
     );

@@ -1,6 +1,4 @@
-> ### ⚠ 本项目不提供Release安装包，请自行编译后运行测试。
-
-> ### 桌面用户可前往[simple_live_desktop](https://github.com/xiaoyaocz/simple_live_desktop)体验使用Rust重写的客户端，高性能、低内存占用。
+> ### ⚠ 该项目暂停维护，请前往[simple_live_app](https://github.com/xiaoyaocz/simple_live_app)体验使用Rust+原生重写的客户端，更好的性能，更低内存的占用。
 
 <p align="center">
     <img width="128" src="/assets/logo.png" alt="Simple Live logo">

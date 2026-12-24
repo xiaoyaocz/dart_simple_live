@@ -905,10 +905,10 @@ packages:
     dependency: transitive
     description:
       name: url_launcher_android
-      sha256: "767344bf3063897b5cf0db830e94f904528e6dd50a6dfaf839f0abf509009611"
+      sha256: b413d49b73867ac08dd2f9890efd3cc11f2a0e577618d50843440a1fb3776c32
       url: "https://pub.dev"
     source: hosted
-    version: "6.3.28"
+    version: "6.3.32"
   url_launcher_ios:
     dependency: transitive
     description:
@@ -1063,4 +1063,4 @@ packages:
     version: "3.1.3"
 sdks:
   dart: ">=3.13.0-0 <4.0.0"
-  flutter: ">=3.35.0"
+  flutter: ">=3.44.0"

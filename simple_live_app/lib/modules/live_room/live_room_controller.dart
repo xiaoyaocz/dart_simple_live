@@ -185,6 +185,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     liveDanmaku.stop();
 
     loadData();
+    if (showDanmakuState.value) {
+      danmakuController?.resume();
+    }
   }
 
   /// 聊天栏始终滚动到底部
@@ -1062,7 +1065,9 @@ class LiveRoomController extends PlayerController with WidgetsBindingObserver {
     loadData();
 
     // 恢复弹幕
-    danmakuController?.resume();
+    if (showDanmakuState.value) {
+      danmakuController?.resume();
+    }
   }
 
   void copyErrorDetail() {
@@ -1089,7 +1094,9 @@ ${error?.stackTrace}''');
     if (state == AppLifecycleState.resumed) {
       Log.d("返回前台");
       // 恢复弹幕
-      danmakuController?.resume();
+      if (showDanmakuState.value) {
+        danmakuController?.resume();
+      }
       isBackground = false;
     }
   }
